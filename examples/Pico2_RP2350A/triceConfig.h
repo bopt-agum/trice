@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: MIT
+//! \file triceConfig.h
+
+#ifndef TRICE_CONFIG_H_
+#define TRICE_CONFIG_H_
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define TRICE_LEGACY_RPC_SUPPORT 1
+
+// This example uses direct RTT logging through SEGGER_RTT.c and OpenOCD.
+#define TRICE_BUFFER TRICE_STACK_BUFFER
+#define TRICE_DIRECT_OUTPUT 1
+#define TRICE_DIRECT_SEGGER_RTT_32BIT_WRITE 1
+#define TRICE_BUFFER_SIZE_UP 2048
+#define TRICE_CYCLE_COUNTER 0
+
+// Pico SDK critical section handling is not required for this minimal single-core demo loop.
+#define TRICE_ENTER_CRITICAL_SECTION {
+#define TRICE_LEAVE_CRITICAL_SECTION }
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TRICE_CONFIG_H_ */
