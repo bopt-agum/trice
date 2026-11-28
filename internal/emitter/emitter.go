@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rokath/trice/internal/receiver"
@@ -34,7 +35,7 @@ var (
 	// ColorPalette controls tag-prefix handling.
 	// off = no color handling at all. Lower case color prefixes are not removed. Use with care.
 	// none = no colors. Lower case color prefixes are removed.
-	// default = color codes added (TODO: change to ANSI)
+	// dark/light/contrast = ANSI tag palettes; default and color are aliases for dark.
 	ColorPalette string
 
 	// IPAddr is the remote display server IP address.
@@ -53,11 +54,15 @@ var (
 	// It is used by decoder table-mode output coordination.
 	NextLine bool
 
-	// Ban contains channel tags to suppress.
+	// Ban contains tag groups or exact weights to exclude from selection.
 	Ban channelArrayFlag
 
-	// Pick contains channel tags to display exclusively.
+	// Pick selects tag groups or exact weights, extending an explicit threshold.
 	Pick channelArrayFlag
+
+	// LogLevelPassed distinguishes explicit all from the omitted option, whose
+	// default all must preserve standalone pick/ban selection.
+	LogLevelPassed bool
 
 	// UserLabel adds user-defined tag names at runtime.
 	UserLabel ArrayFlag
@@ -77,7 +82,8 @@ func (i *ArrayFlag) Set(value string) error {
 	return nil
 }
 
-// channelArrayFlag stores canonical and alias tag names used by -ban/-pick.
+// channelArrayFlag stores one raw selector per option during parsing, then
+// registered aliases or normalized exact weights after validation succeeds.
 type channelArrayFlag []string
 
 // String implements flag.Value.
@@ -95,16 +101,77 @@ func appendIfMissing(slice []string, item string) []string {
 	return append(slice, item)
 }
 
-// Set expands known tag aliases and appends unique entries.
+// Set collects selector names without resolving them because user tags are
+// registered only after all command-line options have been parsed.
 func (i *channelArrayFlag) Set(value string) error {
-	ss := strings.Split(value, ":")
-	for _, s := range ss {
-		cv := tagVariants(s)
-		for _, c := range cv {
-			*i = appendIfMissing(*i, c)
+	*i = append(*i, value)
+	return nil
+}
+
+// ResolveFilterSelectors validates and resolves -pick, -ban, and -logLevel
+// against the complete per-command tag registry. State is replaced only when
+// every selector is valid.
+func ResolveFilterSelectors() error {
+	if Ban != nil && Pick != nil {
+		return fmt.Errorf("switches -pick and -ban cannot be used together")
+	}
+	ban, err := resolveChannelSelectors("ban", Ban)
+	if err != nil {
+		return err
+	}
+	pick, err := resolveChannelSelectors("pick", Pick)
+	if err != nil {
+		return err
+	}
+	if LogLevel != "all" && LogLevel != "off" {
+		if _, err := logLevelWeight(LogLevel); err != nil {
+			return fmt.Errorf("invalid -logLevel %q: %w", LogLevel, err)
 		}
 	}
+	Ban = ban
+	Pick = pick
 	return nil
+}
+
+// resolveChannelSelectors expands groups to aliases and normalizes integer
+// weights without expanding them to groups. Weight matching therefore follows
+// each group's effective value, including command-specific -utag overrides.
+// all and off retain their existing complete-set and empty-set semantics.
+func resolveChannelSelectors(option string, raw channelArrayFlag) (channelArrayFlag, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	resolved := make(channelArrayFlag, 0, len(raw))
+	for _, name := range raw {
+		if name == "" {
+			return nil, fmt.Errorf("invalid -%s selector: empty tag name", option)
+		}
+		if strings.Contains(name, ":") {
+			return nil, fmt.Errorf("invalid -%s selector %q: one selector per option; repeat -%s for multiple selectors; weight ranges are not supported", option, name, option)
+		}
+		if name == "all" || name == "off" {
+			resolved = appendIfMissing(resolved, name)
+			continue
+		}
+		if weight, err := strconv.Atoi(name); err == nil {
+			if weight < minTagWeight || weight > maxTagWeight {
+				return nil, fmt.Errorf("invalid -%s selector %q: numeric weight must be in range %d..%d", option, name, minTagWeight, maxTagWeight)
+			}
+			resolved = appendIfMissing(resolved, strconv.Itoa(weight))
+			continue
+		} else if isDecimal(name) {
+			// An overflowing integer is still a numeric selector, not a tag typo.
+			return nil, fmt.Errorf("invalid -%s selector %q: numeric weight must be in range %d..%d", option, name, minTagWeight, maxTagWeight)
+		}
+		variants := tagVariants(name)
+		if variants == nil {
+			return nil, fmt.Errorf("invalid -%s selector %q: unknown tag or integer weight (0..999)", option, name)
+		}
+		for _, alias := range variants {
+			resolved = appendIfMissing(resolved, alias)
+		}
+	}
+	return resolved, nil
 }
 
 // LineWriter is the common interface for output devices.
@@ -155,6 +222,75 @@ func BanOrPickFilter(b []byte) (n int) {
 	return banOrPickFilter(Ban, Pick, b)
 }
 
+// ApplicationEventAllowed applies both selector and weight rules to one typed
+// application event. Decoder diagnostics never call this function. An absent or
+// unknown template tag uses the independent built-in untagged group's weight.
+func ApplicationEventAllowed(candidate string) bool {
+	index := tagIndex(Tags, candidate)
+	if index < 0 {
+		candidate = untaggedTag
+		index = tagIndex(Tags, candidate)
+	}
+	if index < 0 {
+		return false
+	}
+	// Standalone selectors retain their set semantics; a threshold combines
+	// this decision by OR for pick and AND NOT for ban.
+	selected := (Pick == nil || slices.Contains(Pick, "all") || tagSelectorMatches(Pick, candidate)) &&
+		(Ban == nil || (!slices.Contains(Ban, "all") && !tagSelectorMatches(Ban, candidate)))
+	return logLevelSelectionAllowed(index, selected)
+}
+
+// UnclassifiedFragmentAllowed applies filter combinations to byte-oriented
+// decoder chunks, which do not have application event boundaries. Unknown raw
+// prefixes remain unclassified rather than becoming synthetic untagged events.
+func UnclassifiedFragmentAllowed(b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	// Only recognized prefixes have a weight; unknown byte streams keep the
+	// legacy threshold behavior without acquiring an untagged event identity.
+	index := -1
+	prefix, _, found := strings.Cut(string(b), ":")
+	if found {
+		index = tagIndex(Tags, prefix)
+	}
+	return logLevelSelectionAllowed(index, BanOrPickFilter(b) != 0)
+}
+
+// logLevelSelectionAllowed combines the base threshold with selector results
+// for both typed events and raw fragments. An index below zero denotes raw
+// text without a recognized weight, which passes the legacy threshold check.
+func logLevelSelectionAllowed(index int, selected bool) bool {
+	if LogLevel == "off" {
+		return false
+	}
+	if LogLevel == "all" {
+		return LogLevelPassed || selected
+	}
+	threshold, err := logLevelWeight(LogLevel)
+	if err != nil {
+		return false
+	}
+	passesLevel := index < 0 || Tags[index].weight >= threshold
+	if Pick != nil {
+		return passesLevel || selected
+	}
+	return passesLevel && selected
+}
+
+// tagSelectorMatches combines named groups and exact effective weights by OR.
+// A numeric prefix in unknown raw text is not itself a weight: typed events
+// classify unknown tags as untagged before calling, while legacy fragments
+// retain their unclassified behavior. Raw literal tag callers remain supported.
+func tagSelectorMatches(selectors channelArrayFlag, candidate string) bool {
+	if !isDecimal(candidate) && slices.Contains(selectors, candidate) {
+		return true
+	}
+	index := tagIndex(Tags, candidate)
+	return index >= 0 && (slices.Contains(selectors, Tags[index].Names[0]) || slices.Contains(selectors, strconv.Itoa(Tags[index].weight)))
+}
+
 // banOrPickFilter applies the -ban/-pick channel rules.
 func banOrPickFilter(ban, pick channelArrayFlag, b []byte) int {
 	if ban == nil && pick == nil {
@@ -164,18 +300,24 @@ func banOrPickFilter(ban, pick channelArrayFlag, b []byte) int {
 	s := string(b)
 	sc := strings.SplitN(s, ":", 2) // example: "deb" -> []string{ "deb"} "deb:" -> []string{ "deb", "" }
 	if ban != nil {
+		if slices.Contains(ban, "all") {
+			return 0
+		}
 		if len(sc) < 2 { // no color separator
 			return len(b) // nothing to filter
 		}
-		if slices.Contains(ban, sc[0]) {
+		if tagSelectorMatches(ban, sc[0]) {
 			return 0 // filter match
 		}
 		return len(b) // no filter match
 	} else { // Pick is set
+		if slices.Contains(pick, "all") {
+			return len(b)
+		}
 		if len(sc) < 2 { // no color separator
 			return 0 // filter out
 		}
-		if slices.Contains(pick, sc[0]) {
+		if tagSelectorMatches(pick, sc[0]) {
 			return len(b) // filter match
 		}
 		return 0 // no filter match

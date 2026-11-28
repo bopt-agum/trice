@@ -21,11 +21,25 @@ import (
 
 // SubCmdIdInsert performs sub-command insert, adding trice IDs to source tree.
 func SubCmdIdInsert(w io.Writer, fSys *afero.Afero) (e error) {
-	e = IDData.cmdSwitchTriceIDs(w, fSys, IDData.triceIDInsertion)
+	defer func() { ExplainAliases(w, IDData.idToTrice) }()
+	if len(ContextEnrichment) != 0 {
+		return switchSourceContext(w, fSys, false)
+	}
+	return insertIDs(w, fSys, IDData.triceIDInsertion)
+}
+
+// insertIDs shares validation and allocation with CE's private filesystem view.
+// CE bypasses the timestamp-only legacy cache because rules affect the source.
+func insertIDs(w io.Writer, fSys *afero.Afero, action ant.Processing) (e error) {
+	fields, e := collectInsertFields(w, fSys)
 	if e != nil {
 		return e
 	}
-	return
+	e = IDData.insertIDsInOrder(w, fSys, action)
+	if e != nil {
+		return e
+	}
+	return writeInsertFields(fSys, fields)
 }
 
 // processTriceIDInsertion reads file, processes it and writes it back, if needed.
@@ -40,9 +54,19 @@ func (p *idData) processTriceIDInsertion(w io.Writer, fSys *afero.Afero, path st
 	in, err := fSys.ReadFile(path)
 	p.join(err)
 	// msg.Tell(w, path)
+	if p.err == nil && hasTriceBindSidecarInclude(string(in)) {
+		if Verbose {
+			fmt.Fprintln(w, "Skipped bind-owned source during insert:", path)
+		}
+		return nil
+	}
 
-	lip := ToLIPath(path)
-	out, modified, err := p.insertTriceIDs(w, path, lip, in, a)
+	liFile := ToLIFile(path)
+	out, prepared := p.preparedInsert[filepath.Clean(path)]
+	modified := prepared && string(out) != string(in)
+	if !prepared {
+		out, modified, err = p.insertTriceIDs(w, path, liFile, in, a)
+	}
 	p.join(err)
 
 	if filepath.Base(path) == "triceConfig.h" && p.err == nil {
@@ -75,10 +99,19 @@ func removeIDFromSlice(ids []TriceID, id TriceID) []TriceID {
 	return ids // unchanged, if id not found inside ids
 }
 
-// insertTriceIDs does the ID insertion task on in and returns the result in out with modified==true when out != in.
+// insertTriceIDs preserves the established insertion API while the optional
+// visit hook used by bind remains an internal implementation detail.
+func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liFile string, in []byte, a *ant.Admin) (out []byte, modified bool, err error) {
+	return p.insertTriceIDsVisit(w, sourcePath, liFile, in, a, nil)
+}
+
+// insertTriceIDsVisit does the ID insertion task on in and returns the result
+// in out with modified==true when out != in. When visitAssignedID is non-nil,
+// it receives each final ID in parser order after the shared allocator accepts
+// it. Bind uses that sequence to avoid reparsing its complete virtual output.
 //
 // in is the read sourcePath content and out is the file content which needs to be written.
-// a is used for mutex access to IDData. sourcePath is needed for diagnostics, liPath for location information.
+// a is used for mutex access to IDData. sourcePath is needed for diagnostics, liFile for location information.
 // insertTriceIDs is intended to be used in several Go routines (one for each file) for faster ID insertion.
 // Data usage:
 // - p.idToTrice is the serialized til.json. It is extended with unknown and new IDs and written back to til.json finally.
@@ -89,30 +122,43 @@ func removeIDFromSlice(ids []TriceID, id TriceID) []TriceID {
 //
 // - p.idToLocRef is only for reference and not changed. It is the "old" location information.
 // - p.idToLocNew is new generated during insertTriceIDs execution and finally written back to li.json as "new" location information.
-// For reference look into file TriceUserGuide.md part "The `trice insert` Algorithm".
+// For reference see [The Trice Insert Algorithm](../../docs/rm/insert_clean_cache.md).
 // insertTriceIDs parses the file content from the beginning for the next trice statement, deals with it and continues until the file content end.
 // When a trice statement was found, general cases are:
 // - idInSourceIsNonZero, id is inside p.idToTrice with matching trice and inside p.triceToId -> use ID (remove from p.triceToId)
-//   - If trice is assigned to several IDs, the location information consulted. If a matching liPath exists, its first occurrence is used.
+//   - If trice is assigned to several IDs, the location information consulted. If a matching liFile exists, its first occurrence is used.
 //
 // - idInSourceIsNonZero, id is inside p.idToTrice with matching trice and not in p.triceToId -> used ID! -> create new ID && invalidate ID in source
 // - idInSourceIsNonZero, id is inside p.idToTrice with different trice                       -> used ID! -> create new ID && invalidate ID in source
 // - idInSourceIsNonZero, id is not inside p.idToTrice (cannot be inside p.triceToId)         -> add ID to p.idToTrice
 // - idInSourceIsZero,    trice is not inside p.triceToId                                     -> create new ID & add ID to p.idToTrice
 // - idInSourceIsZero,    trice is is inside p.triceToId                                      -> unused ID -> use ID (remove from p.triceToId)
-//   - If trice is assigned to several IDs, the location information consulted. If a matching liPath exists, its first occurrence is used.
-func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liPath string, in []byte, a *ant.Admin) (out []byte, modified bool, err error) {
+//   - If trice is assigned to several IDs, the location information consulted. If a matching liFile exists, its first occurrence is used.
+func (p *idData) insertTriceIDsVisit(w io.Writer, sourcePath, liFile string, in []byte, a *ant.Admin, visitAssignedID func(TriceID), originalTags ...[]string) (out []byte, modified bool, err error) {
+	if len(originalTags) == 0 {
+		if tags, ok := p.sourceBuildTags[filepath.Clean(sourcePath)]; ok {
+			originalTags = [][]string{tags}
+		}
+	}
+	// Bind supplies original per-site tags after rendering its private CE view.
+	siteIndex := 0
 	var idn TriceID                              // idn is the last found id inside the source.
 	var idN TriceID                              // idN is the to be written id into the source.
 	var idS string                               // idS is the "iD(n)" statement, if found.
 	outs := string(in)                           // outs is the resulting string.
 	rest := maskTriceInsertDisabledRegions(outs) // rest is the so far not processed part of the file.
-	var offset int                               // offset is incremented by n, when rest is reduced by n.
-	var delta int                                // offset change cause by ID statement insertion
+	var sourceOffset int                         // sourceOffset locates rest inside the unchanged input.
+	var edits []sourceEdit                       // edits are applied together after all shared ID decisions succeed.
 	var t TriceFmt                               // t is the actual located trice.
 	line := 1                                    // line counts source code lines, these start with 1.
 	if p.err != nil {
 		return
+	}
+	// CE selectors stay in source so later clean can select the same call.
+	// Only dictionary entries follow the current command's selector policy.
+	rules, err := parseContextRules(ContextEnrichment)
+	if err != nil {
+		return nil, false, err
 	}
 	var fileIds TriceIDs // Here we collect all Trice IDs of a Trice in the current file.
 	for {                // file loop
@@ -134,12 +180,29 @@ func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liPath string, in []byt
 			t.Strg = rest[loc[5]+1 : loc[6]-1] // Now we have the complete trice t (Type and Strg). We remove the double quotes with +1 and -1.
 		} else {
 			// We cannot simply use "%s" here, because that will later not match the source code and cause ID assign issues then.
-			// For til.json file compability we cannot have t.Alias there and we need to have t.Type=="triceS".
+			// Persisted Type keeps the alias name; this existing wrapper identifies its string payload without another schema field.
 			// To keep the full format information and to signal the SAlias case, we wrap it with SAliasStrgPrefix and SAliasStrgSuffix.
 			t.Strg = SAliasStrgPrefix + rest[loc[5]:loc[6]] + SAliasStrgSuffix
 			// The Trice Tool can check for this case and
 			// - on logging replace t.Strg with "%s" then and
 			// - on ID management t.Strg with t.Strg content SAliasFrame prefix and suffix removed.
+		}
+
+		if err = canonicalizeSourceTemplate(&t, rest[loc[6]:]); err != nil {
+			return nil, false, fmt.Errorf("%s:%d: %w", sourcePath, triceStartLine, err)
+		}
+		if t.isAlias() && !t.isSAlias() && (strings.HasPrefix(t.Strg, SAliasStrgPrefix) || strings.HasSuffix(t.Strg, SAliasStrgSuffix)) {
+			return nil, false, fmt.Errorf("%s:%d: scalar alias %s uses a reserved SAlias boundary", sourcePath, triceStartLine, t.Alias)
+		}
+		buildTag := triceTag(t)
+		if len(originalTags) > 0 && siteIndex < len(originalTags[0]) {
+			buildTag = originalTags[0][siteIndex]
+		}
+		siteIndex++
+		var selected []contextRule
+		t.Strg, selected, _ = selectTriceContextRules(t, rules, buildTag)
+		if err := validateAliasContext(t, selected); err != nil {
+			return nil, false, fmt.Errorf("%s:%d: CE: %w", sourcePath, triceStartLine, err)
 		}
 
 		// Only check format specifiers(param count) when the tool has a real format string.
@@ -161,7 +224,7 @@ func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liPath string, in []byt
 				}
 				//line += strings.Count(rest[:loc[6]], "\n") // Keep line number up-to-date for location information. // issue # 523
 				rest = rest[loc[6]:]
-				offset += loc[6]
+				sourceOffset += loc[6]
 				continue // ignore such cases
 			} else { // This is the normal case like trice( iD( 111)... .
 				nStrg := idS[nLoc[0]:nLoc[1]] // nStrg is the plain number string.
@@ -175,7 +238,7 @@ func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liPath string, in []byt
 					fmt.Fprintln(w, "unexpected ", err, nStrg) // report
 					//line += strings.Count(rest[:loc[6]], "\n") // Keep line number up-to-date for location information. // issue # 523
 					rest = rest[loc[6]:]
-					offset += loc[6]
+					sourceOffset += loc[6]
 					continue // ignore such cases
 				}
 			}
@@ -187,10 +250,20 @@ func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liPath string, in []byt
 		// - trice( "foo", ... );           --> idn =   0, loc[3] == loc[4]
 		// - trice( iD(0), "foo, ... ")     --> idn =   0, loc[3] != loc[4]
 		// - trice( iD(111), "foo, ... ")   --> idn = 111, loc[3] != loc[4]
+		// A partial scan must not take an ID owned by an unselected location,
+		// even when that ID was explicitly copied into the selected source.
+		if p.reservedIDs[idn] {
+			idn = 0
+		}
 		a.Mutex.Lock() // several files could contain the same t
 
 		// process t
-		t.Alias = ""          // Remove potentially existing alias.
+		// Without new CE rules, retain an explicit ID's already resolved
+		// selector policy while still checking its full message and type.
+		if previous, ok := p.idToTrice[idn]; len(rules) == 0 && ok && previous.Type == storedTriceFormat(t).Type && matchesInsertContextFormat(t.Strg, previous.Strg) {
+			t.Strg = previous.Strg
+		}
+		t = storedTriceFormat(t)
 		ids := p.triceToId[t] // ids contains all ID´s of a Trice.
 		if Verbose {
 			fmt.Fprintln(w, "Trice ", t, " has", len(ids), "unused ID(s), but could be from different file(s). IDs=", ids, ".")
@@ -216,6 +289,9 @@ func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liPath string, in []byt
 				}
 				continue
 			}
+			if !p.idAllowedForTrice(id, t, buildTag) {
+				continue
+			}
 			// id == idn or idn == 0 here
 			li, ok := p.idToLocRef[id] // Get location information.
 			if !ok {
@@ -232,11 +308,22 @@ func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liPath string, in []byt
 				}
 				break
 			}
-			filenameMatch = liPath == ToLIPath(li.File)
+			// New location files compare their canonical root-relative path.
+			// A basename fallback keeps older location files usable when they
+			// did not retain enough directory context.
+			filenameMatch = liFile == normalizeLocationPath(li.File)
+			if !filenameMatch && filepath.Base(filepath.FromSlash(li.File)) == li.File {
+				filenameMatch = filepath.Base(filepath.FromSlash(liFile)) == li.File
+			}
+			// Case-folded strings are only candidates: native metadata must
+			// prove identity before an existing ID can cross a spelling change.
+			if !filenameMatch && strings.EqualFold(liFile, normalizeLocationPath(li.File)) {
+				filenameMatch = p.selectedLocationAlias(normalizeLocationPath(li.File), []string{sourcePath})
+			}
 
 			if !filenameMatch {
 				if Verbose {
-					fmt.Fprintln(w, "ID", id, "is from a different file:", ToLIPath(li.File), li.File)
+					fmt.Fprintln(w, "ID", id, "is from a different file:", liFile, li.File)
 				}
 				continue
 			}
@@ -318,8 +405,12 @@ func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liPath string, in []byt
 				}
 			}
 		}
+		if idN != 0 && !p.idAllowedForTrice(idN, t, buildTag) {
+			idN = 0
+			idn = 0
+		}
 		if idN == 0 { // newID
-			idN = p.newID(t) // t.Strg contains the Trice tag information: string until the first colon matches a string in emitter.colorChannels.
+			idN = p.newID(t, buildTag) // Build policy uses the source tag before CE.
 			if Verbose {
 				fmt.Fprintln(w, "Create a new ID ", idN, " for ", t)
 			}
@@ -328,24 +419,32 @@ func (p *idData) insertTriceIDs(w io.Writer, sourcePath, liPath string, in []byt
 		}
 		p.idToTrice[idN] = t // add ID to p.idToTrice
 		a.Mutex.Unlock()
+		if visitAssignedID != nil {
+			visitAssignedID(idN)
+		}
 		//line += strings.Count(rest[:loc[1]], "\n") // Update line number for location information. // issue #523
 		if idN != idn {
 			if Verbose {
 				fmt.Fprintln(w, "Need to change source.", idn, " -> ", idN, " for ", t, "in file", sourcePath)
 			}
-			outs, delta = writeID(outs, offset, loc, t, idN)
-			offset += delta
+			// Keep parsing the unchanged input. Rebuilding the complete source
+			// here for every site made large cleaned files quadratic in size.
+			edits = append(edits, idSourceEdit(outs, sourceOffset, loc, t, idN))
 			modified = true
 		}
 		a.Mutex.Lock()
 		if Verbose {
-			fmt.Fprintln(w, "Add to new location information. ID:", idN, liPath, line)
+			fmt.Fprintln(w, "Add to new location information. ID:", idN, liFile, line)
 		}
-		p.idToLocNew[idN] = TriceLI{liPath, line}
+		p.idToLocNew[idN] = newTriceLI(sourcePath, line)
 		a.Mutex.Unlock()
 		line += strings.Count(rest[loc[1]:loc[6]], "\n") // Keep line number up-to-date for location information. // issue #523
 		rest = rest[loc[6]:]
-		offset += loc[6]
+		sourceOffset += loc[6]
+	}
+	outs, err = applySourceEdits(outs, edits)
+	if err != nil {
+		return nil, false, fmt.Errorf("cannot apply collected Trice ID insertions in %s: %w", sourcePath, err)
 	}
 	out = []byte(outs)
 	return

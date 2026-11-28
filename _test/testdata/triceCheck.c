@@ -5,6 +5,15 @@
 #if 1 // !TRICE_OFF - We do not exclude this file globally for TRICE_OFF == 1, to check if TRICE_OFF works well.
 #include <float.h>
 #include "trice.h"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C.h" // trice-bind: keep as last include before this file's Trice calls
+
+// Context Enrichment globals used by the examples and isolated CLI tests.
+struct TriceCheckPosition {
+	int32_t x;
+	int32_t y;
+};
+struct TriceCheckPosition pos = {-444, 77};
+float velocity = 33.33f;
 
 // The strings behind "//exp:" are the expected result for each line (-color=none)
 
@@ -26,8 +35,42 @@ static int Test_TRiceAssertOrReturnValue(int flag);
 
 // clang-format off
 
+// This test file intentionally contains a huge generated switch.
+// GCC may warn that it uses faster switch lowering for many cases.
+// Suppress this test-only optimization diagnostic locally.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdisabled-optimization"
+#endif
+
 void TriceCheck(int index); // Avoid noise with option -Wmissing-prototypes.
 
+//! LOG_ERROR_EXAMPLE demonstrates a logging statement macro.
+#define LOG_ERROR_EXAMPLE(n)                                  \
+	do {                                                    \
+		switch (n) {                                     \
+		case 0:                                          \
+			break;                                     \
+		case 7:                                          \
+			trice("err:file not found (error code 7)\n"); \
+			break;                                     \
+		default:                                          \
+			trice("err:unknown error code %d\n", n);   \
+		}                                                   \
+	} while (0)
+
+//! LogErrorExample demonstrates the equivalent function implementation.
+static void LogErrorExample(int n) {
+	switch (n) {
+	case 0:
+		break;
+	case 7:
+		trice("err:file not found (error code 7)\n");
+		break;
+	default:
+		trice("err:unknown error code %d\n", n);
+	}
+}
 //! TriceCheck performs trice code sequence n. TriceCheck writes out all types of trices with fixed values for testing
 //! \details One trice has one subtrace, if param size max 2 bytes. 
 //! Traces with more bytes as parameter consist of several subtraces.
@@ -40,22 +83,26 @@ void TriceCheck(int index) {
 #else // #ifdef TRICE_CHECK_MIN
     char * sABCDE = "abcde 12345";
     uint32_t lenABCDE = strlen(sABCDE);
+#if !TRICE_OFF
     float  x = (float)1089.6082763671875; // 0x44883377
     double y = 518.0547492508867; // 0x4080307020601050
-#if TRICE_OFF
-    TRICE_UNUSED(x)
-    TRICE_UNUSED(y)
+    int z, sample;
 #endif
 #if TRICE_CGO == 1 || defined(TRICE_FULL_CHECK)
     char* A = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 #endif
     char* s = "AAAAAAAAAAAA";
     char * five = "five";
-    static int8_t b8[24] = { 0, -1, -2, 0x33, 4, 5, 6, 7, 8, 9, 10, 11, 0, -1, -2, 0x33, 4, 5, 6, 7, 8, 9, 10, 11 };
-#if TRICE_X0_COUNTED_BUFFER_SUPPORT_VALUE == 1
+#if !TRICE_OFF
+    // The two member forms below demonstrate canonical names inferred from C arguments.
+    struct StructuredMotor { int state; int rpm; } motor = {3, 1200};
+    struct StructuredMotor *motorPtr = &motor;
+#endif
+#if TRICE_TX_X0_COUNTED_BUFFER_SUPPORT == 1
     // x0Payload uses ascending bytes so expected output exposes packet boundaries.
     static uint8_t x0Payload[24] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23 };
 #endif
+    static int8_t b8[24] = { 0, -1, -2, 0x33, 4, 5, 6, 7, 8, 9, 10, 11, 0, -1, -2, 0x33, 4, 5, 6, 7, 8, 9, 10, 11 };
     static int16_t b16[] = { 0, -1, -2, 0x3344 };
     static int32_t b32[] = { 0, -1, -2, 0x33445555};
     static int64_t b64[4] = { 0, -1, -2, 0x3344555566666666 };
@@ -145,21 +192,21 @@ void TriceCheck(int index) {
         break; case __LINE__: dynString(__LINE__ - anchorLine); //exp: "time:        default: wr:0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.\n"
         break; case __LINE__: dynString(__LINE__ - anchorLine); //exp: "time:        default: wr:0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.,\n"
 
-#if TRICE_X0_COUNTED_BUFFER_SUPPORT_VALUE == 1
+#if TRICE_TX_X0_COUNTED_BUFFER_SUPPORT == 1
         break; case __LINE__: triceX0(x0Payload, 0);                                                                           //exp: "time:        default: sig:\n"
-        break; case __LINE__: triceX0(x0Payload, 1); trice("wr:X0 after 1\n");                                                 //exp: "time:        default: sig:00\ntime:        default: wr:X0 after 1\n"
-        break; case __LINE__: triceX0(x0Payload, 2); trice("wr:X0 before 2\n");                                                //exp: "time:        default: sig:00 01\ntime:        default: wr:X0 before 2\n"
-        break; case __LINE__: triceX0(x0Payload, 3); triceS("wr:X0-S:%s\n", five);                                             //exp: "time:        default: sig:00 01 02\ntime:        default: wr:X0-S:five\n"
-        break; case __LINE__: triceX0(x0Payload, 4); triceS("wr:X0-S:%s\n", sABCDE);                                           //exp: "time:        default: sig:00 01 02 03\ntime:        default: wr:X0-S:abcde 12345\n"
-        break; case __LINE__: triceX0(x0Payload, 5); trice8B("wr:X0-B: %02x\n", x0Payload, 5);                                 //exp: "time:        default: sig:00 01 02 03 04\ntime:        default: wr:X0-B: 00X0-B: 01X0-B: 02X0-B: 03X0-B: 04\n"
-        break; case __LINE__: triceX0(x0Payload, 8); trice8B("wr:X0-B: %02x\n", x0Payload, 7);                                 //exp: "time:        default: sig:00 01 02 03 04 05 06 07\ntime:        default: wr:X0-B: 00X0-B: 01X0-B: 02X0-B: 03X0-B: 04X0-B: 05X0-B: 06\n"
-        break; case __LINE__: triceX0(x0Payload, 9); TriceS("wr:X0-TriceS:%s\n", five);                                        //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08\ntime:    be16default: wr:X0-TriceS:five\n"
-        break; case __LINE__: triceX0(x0Payload, 10); TRice8B("wr:X0-TRiceB: %02x\n", x0Payload, 3);                           //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08 09\ntime:feed3322default: wr:X0-TRiceB: 00X0-TRiceB: 01X0-TRiceB: 02\n"
-        break; case __LINE__: triceX0(x0Payload, 15); Trice8B("wr:X0-TriceB: %02x\n", x0Payload, 6);                           //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e\ntime:    be16default: wr:X0-TriceB: 00X0-TriceB: 01X0-TriceB: 02X0-TriceB: 03X0-TriceB: 04X0-TriceB: 05\n"
-        break; case __LINE__: triceX0(x0Payload, 23); triceS("wr:X0-S:%s\n", s);                                               //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16\ntime:        default: wr:X0-S:AAAAAAAAAAAA\n"
-        break; case __LINE__: triceX0(x0Payload, sizeof(x0Payload)); trice8B("wr:X0-B: %02x\n", x0Payload, sizeof(x0Payload)); //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17\ntime:        default: wr:X0-B: 00X0-B: 01X0-B: 02X0-B: 03X0-B: 04X0-B: 05X0-B: 06X0-B: 07X0-B: 08X0-B: 09X0-B: 0aX0-B: 0bX0-B: 0cX0-B: 0dX0-B: 0eX0-B: 0fX0-B: 10X0-B: 11X0-B: 12X0-B: 13X0-B: 14X0-B: 15X0-B: 16X0-B: 17\n"
-        break; case __LINE__: triceX0(x0Payload, 2); triceX0(x0Payload + 2, 4); trice("wr:X0 tail\n");                         //exp: "time:        default: sig:00 01\ntime:        default: sig:02 03 04 05\ntime:        default: wr:X0 tail\n"
-#endif
+        break; case __LINE__: triceX0(x0Payload, 1); trice("wr: X0 after 1\n");                                                 //exp: "time:        default: sig:00\ntime:        default: wr: X0 after 1\n"
+        break; case __LINE__: triceX0(x0Payload, 2); trice("wr: X0 before 2\n");                                                //exp: "time:        default: sig:00 01\ntime:        default: wr: X0 before 2\n"
+        break; case __LINE__: triceX0(x0Payload, 3); triceS("wr: X0-S:%s\n", five);                                             //exp: "time:        default: sig:00 01 02\ntime:        default: wr: X0-S:five\n"
+        break; case __LINE__: triceX0(x0Payload, 4); triceS("wr: X0-S:%s\n", sABCDE);                                           //exp: "time:        default: sig:00 01 02 03\ntime:        default: wr: X0-S:abcde 12345\n"
+        break; case __LINE__: triceX0(x0Payload, 5); trice8B("wr: X0-B: %02x\n", x0Payload, 5);                                 //exp: "time:        default: sig:00 01 02 03 04\ntime:        default: wr: X0-B: 00 X0-B: 01 X0-B: 02 X0-B: 03 X0-B: 04\n"
+        break; case __LINE__: triceX0(x0Payload, 8); trice8B("wr: X0-B: %02x\n", x0Payload, 7);                                 //exp: "time:        default: sig:00 01 02 03 04 05 06 07\ntime:        default: wr: X0-B: 00 X0-B: 01 X0-B: 02 X0-B: 03 X0-B: 04 X0-B: 05 X0-B: 06\n"
+        break; case __LINE__: triceX0(x0Payload, 9); TriceS("wr: X0-TriceS:%s\n", five);                                        //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08\ntime:    be16default: wr: X0-TriceS:five\n"
+        break; case __LINE__: triceX0(x0Payload, 10); TRice8B("wr: X0-TRiceB: %02x\n", x0Payload, 3);                           //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08 09\ntime:feed3322default: wr: X0-TRiceB: 00 X0-TRiceB: 01 X0-TRiceB: 02\n"
+        break; case __LINE__: triceX0(x0Payload, 15); Trice8B("wr: X0-TriceB: %02x\n", x0Payload, 6);                           //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e\ntime:    be16default: wr: X0-TriceB: 00 X0-TriceB: 01 X0-TriceB: 02 X0-TriceB: 03 X0-TriceB: 04 X0-TriceB: 05\n"
+        break; case __LINE__: triceX0(x0Payload, 23); triceS("wr: X0-S:%s\n", s);                                               //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16\ntime:        default: wr: X0-S:AAAAAAAAAAAA\n"
+        break; case __LINE__: triceX0(x0Payload, sizeof(x0Payload)); trice8B("wr: X0-B: %02x\n", x0Payload, sizeof(x0Payload)); //exp: "time:        default: sig:00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 12 13 14 15 16 17\ntime:        default: wr: X0-B: 00 X0-B: 01 X0-B: 02 X0-B: 03 X0-B: 04 X0-B: 05 X0-B: 06 X0-B: 07 X0-B: 08 X0-B: 09 X0-B: 0a X0-B: 0b X0-B: 0c X0-B: 0d X0-B: 0e X0-B: 0f X0-B: 10 X0-B: 11 X0-B: 12 X0-B: 13 X0-B: 14 X0-B: 15 X0-B: 16 X0-B: 17\n"
+        break; case __LINE__: triceX0(x0Payload, 2); triceX0(x0Payload + 2, 4); trice("wr: X0 tail\n");                         //exp: "time:        default: sig:00 01\ntime:        default: sig:02 03 04 05\ntime:        default: wr: X0 tail\n"
+#endif // #if TRICE_TX_X0_COUNTED_BUFFER_SUPPORT == 1
 
         break; case __LINE__: triceAssertTrue("ASSERT:flag not true!\n", 0 );    //exp: "time:        default: ASSERT:flag not true!\n"
         break; case __LINE__: TriceAssertTrue("ASSERT:flag not true!\n", 0 );    //exp: "time:    be16default: ASSERT:flag not true!\n"
@@ -174,26 +221,129 @@ void TriceCheck(int index) {
         break; case __LINE__: Test_triceAssertOrReturnValue(0); //exp: "time:        default: ASSERT:flag not true!\n"
         break; case __LINE__: Test_TriceAssertOrReturnValue(0); //exp: "time:    be16default: ASSERT:flag not true!\n"
         break; case __LINE__: Test_TRiceAssertOrReturnValue(0); //exp: "time:feed3322default: ASSERT:flag not true!\n"
-        
-        // The following asserts are expected to be silent, so we add some output just for the testing here.
-        break; case __LINE__: triceAssertTrue("ASSERT:flag not true!\n", !0 );  TRice("ok\n"); //exp: "time:feed3322default: ok\n"
-        break; case __LINE__: TriceAssertTrue("ASSERT:flag not true!\n", !0 );  TRice("ok\n"); //exp: "time:feed3322default: ok\n"
-        break; case __LINE__: TRiceAssertTrue("ASSERT:flag not true!\n", !0 );  TRice("ok\n"); //exp: "time:feed3322default: ok\n"
-        break; case __LINE__: triceAssert("ASSERT:flag not true!\n", !0 );  TRice("ok\n");     //exp: "time:feed3322default: ok\n"
-        break; case __LINE__: TriceAssert("ASSERT:flag not true!\n", !0 );  TRice("ok\n");     //exp: "time:feed3322default: ok\n"
-        break; case __LINE__: TRiceAssert("ASSERT:flag not true!\n", !0 );  TRice("ok\n");     //exp: "time:feed3322default: ok\n"
-        break; case __LINE__: triceAssertFalse("ASSERT:flag not false!\n", 0 ); TRice("ok\n"); //exp: "time:feed3322default: ok\n"
-        break; case __LINE__: TriceAssertFalse("ASSERT:flag not false!\n", 0 ); TRice("ok\n"); //exp: "time:feed3322default: ok\n"
-        break; case __LINE__: TRiceAssertFalse("ASSERT:flag not false!\n", 0 ); TRice("ok\n"); //exp: "time:feed3322default: ok\n"
 
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R0_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R0
+        break; case __LINE__: LOG_ERROR_EXAMPLE(0); //exp: ""
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R0_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R0
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R1_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R1
+		break; case __LINE__: LOG_ERROR_EXAMPLE(7); //exp: "time:        default: err:file not found (error code 7)\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R1_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R1
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R2_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R2
+		break; case __LINE__: LOG_ERROR_EXAMPLE(9); //exp: "time:        default: err:unknown error code 9\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R2_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R2
+
+        break; case __LINE__: LogErrorExample(0); //exp: ""
+		break; case __LINE__: LogErrorExample(7); //exp: "time:        default: err:file not found (error code 7)\n"
+		break; case __LINE__: LogErrorExample(9); //exp: "time:        default: err:unknown error code 9\n"
+
+        // The following asserts are expected to be silent, so we add some output just for the testing here.
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R3_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R3
+        break; case __LINE__: triceAssertTrue("ASSERT:flag not true!\n", !0 );  TRice("ok\n"); //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R3_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R3
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R4_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R4
+        break; case __LINE__: TriceAssertTrue("ASSERT:flag not true!\n", !0 );  TRice("ok\n"); //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R4_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R4
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R5_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R5
+        break; case __LINE__: TRiceAssertTrue("ASSERT:flag not true!\n", !0 );  TRice("ok\n"); //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R5_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R5
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R6_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R6
+        break; case __LINE__: triceAssert("ASSERT:flag not true!\n", !0 );  TRice("ok\n");     //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R6_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R6
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R7_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R7
+        break; case __LINE__: TriceAssert("ASSERT:flag not true!\n", !0 );  TRice("ok\n");     //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R7_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R7
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R8_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R8
+        break; case __LINE__: TRiceAssert("ASSERT:flag not true!\n", !0 );  TRice("ok\n");     //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R8_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R8
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R9_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R9
+        break; case __LINE__: triceAssertFalse("ASSERT:flag not false!\n", 0 ); TRice("ok\n"); //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R9_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R9
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R10_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R10
+        break; case __LINE__: TriceAssertFalse("ASSERT:flag not false!\n", 0 ); TRice("ok\n"); //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R10_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R10
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R11_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R11
+        break; case __LINE__: TRiceAssertFalse("ASSERT:flag not false!\n", 0 ); TRice("ok\n"); //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R11_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R11
+
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R12_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R12
         break; case __LINE__: triceAssertOrReturn("ASSERT:flag not true!\n", !0 ); TRice("ok\n"); //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R12_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R12
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R13_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R13
         break; case __LINE__: TriceAssertOrReturn("ASSERT:flag not true!\n", !0 ); TRice("ok\n"); //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R13_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R13
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R14_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R14
         break; case __LINE__: TRiceAssertOrReturn("ASSERT:flag not true!\n", !0 ); TRice("ok\n"); //exp: "time:feed3322default: ok\n"
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R14_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R14
 
         break; case __LINE__: if(Test_triceAssertOrReturnValue(1) == 1) { TRice("ok\n"); } //exp: "time:feed3322default: ok\n"
         break; case __LINE__: if(Test_TriceAssertOrReturnValue(1) == 1) { TRice("ok\n"); } //exp: "time:feed3322default: ok\n"
         break; case __LINE__: if(Test_TRiceAssertOrReturnValue(1) == 1) { TRice("ok\n"); } //exp: "time:feed3322default: ok\n"
-        
+
+        // Structured field names stay on the host; only the displayed values cross the wire.
+        break; case __LINE__: trice8("info:Small {counter:%u}\n", 7);                              //exp: "time:        default: info:Small 7\n"
+        break; case __LINE__: Trice16("info:Current {current_ma:%d} mA\n", -123);                  //exp: "time:    be16default: info:Current -123 mA\n"
+        break; case __LINE__: TRice32("info:Voltage {voltage_mv:%u} mV\n", 3300);                  //exp: "time:feed3322default: info:Voltage 3300 mV\n"
+        break; case __LINE__: trice64("info:Bytes {bytes:%llu}\n", 1234567890123ULL);              //exp: "time:        default: info:Bytes 1234567890123\n"
+        break; case __LINE__: trice("info:State {} rpm {} / %d\n", motor.state, motorPtr->rpm, 1); //exp: "time:        default: info:State 3 rpm 1200 / 1\n"
+        break; case __LINE__: trice32("info:Temp {temp_c:%.1f C}\n", aFloat(23.5f));               //exp: "time:        default: info:Temp 23.5 C\n"
+        break; case __LINE__: Trice64("info:Energy {energy_j:%.2f J}\n", aDouble(12.25));          //exp: "time:    be16default: info:Energy 12.25 J\n"
+        break; case __LINE__: triceS("info:Device {device:%s}\n", "pump");                         //exp: "time:        default: info:Device pump\n"
+        break; case __LINE__: triceN("info:Code {code:%s}\n", "READY!", 5);                        //exp: "time:        default: info:Code READY\n"
+
+#if !TRICE_OFF // This switch avoids warning: unused variable 'sample' [-Wunused-variable], when compiled with TRICE_OFF.
+        //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+        //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+        //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+        //
+        // Context Enrichment examples: bind -ce adds values without editing these calls.
+        // FIXED INTEGRATION FIXTURE: Do not add, remove or edit these four calls.
+        // The CE target-to-decoder tests copy them and check exact expected output.
+        // Put user experiments after the closing marker below.
+        //
+        break; case __LINE__: trice32("info:pos:Position sample\n");                             //exp: "time:        default: info:pos:Position sample\n"
+        break; case __LINE__: trice32("info:speed:Speed sample\n");                              //exp: "time:        default: info:speed:Speed sample\n"
+        break; case __LINE__: Trice32("info:pos:speed:Moving sample={sample}\n", 3);             //exp: "time:    be16default: info:pos:speed:Moving sample=3\n"
+        break; case __LINE__: TRice32_1("info:pos:Fixed sample={sample}\n", 4);                  //exp: "time:feed3322default: info:pos:Fixed sample=4\n"
+        //
+        // End Context Enrichment examples; the expectations above apply without -ce.
+        //
+        //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+        //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+        //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
+        //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+        //
+        // EDITABLE CE/SL EXAMPLES: Add user experiments here, outside the fixed fixture above.
+        // All expectations below are without -ce and with the default tag weights.
+        // JSON/KV: -logFormat json or -logFormat kv, with -color none -li off -showID '' -hs off -ts off.
+        // json_exp and kv_exp illustrate output; the test harness currently evaluates only exp.
+        // {} derives the field name from the C argument; {sample} explicitly names it.
+        // Without -ce, the free pos: selector remains in the JSON/KV message.
+        //
+        break; case __LINE__: trice  ("info:speed:Speed sample\n");                          //exp: "time:        default: info:speed:Speed sample\n"
+        break; case __LINE__: Trice  ("info:pos:speed:Moving sample={sample}\n", 5);         //exp: "time:    be16default: info:pos:speed:Moving sample=5\n"
+        break; case __LINE__: TRice("info:pos:Fixed sample={sample}\n", 4);                  //exp: "time:feed3322default: info:pos:Fixed sample=4\n"
+        break; case __LINE__: TRice("info:pos:Fixed sample={sample}\n", 4);                  //exp: "time:feed3322default: info:pos:Fixed sample=4\n"
+
+        break; case __LINE__: { sample = 6; TRice("info:pos:Fixed sample={}\n", sample); }   //exp: "time:feed3322default: info:pos:Fixed sample=6\n"
+        break; case __LINE__: { sample = 6; TRice("info:pos:Fixed sample={}\n", sample); }   //json_exp: {"tag":"INFO","level":"INFO","message":"pos:Fixed sample=6\n","fields":{"sample":6}}
+        break; case __LINE__: { sample = 6; TRice("info:pos:Fixed sample={}\n", sample); }   //kv_exp: tag=INFO level=INFO message="pos:Fixed sample=6\n" field.sample=6
+
+        break; case __LINE__: { z = 7; trice("trace:Fixed value={}\n", z); }                 //exp: "time:        default: trace:Fixed value=7\n"
+        break; case __LINE__: { z = 7; trice("trace:Fixed value={}\n", z); }                 //json_exp: {"tag":"TRACE","level":"TRACE","message":"Fixed value=7\n","fields":{"z":7}}
+        break; case __LINE__: { z = 7; trice("trace:Fixed value={}\n", z); }                 //kv_exp: tag=TRACE level=TRACE message="Fixed value=7\n" field.z=7
+
+        break; case __LINE__: { z = 8; trice("msg:Fixed value={sample}\n", z); }             //exp: "time:        default: msg:Fixed value=8\n"
+        break; case __LINE__: { z = 8; trice("msg:Fixed value={sample}\n", z); }             //json_exp: {"tag":"MESSAGE","level":"INFO","message":"Fixed value=8\n","fields":{"sample":8}}
+        break; case __LINE__: { z = 8; trice("msg:Fixed value={sample}\n", z); }             //kv_exp: tag=MESSAGE level=INFO message="Fixed value=8\n" field.sample=8
+
+        break; case __LINE__: { sample = 9; trice("dbg:Fixed value={}\n", sample); }         //exp: "time:        default: dbg:Fixed value=9\n"
+        break; case __LINE__: { sample = 9; trice("dbg:Fixed value={}\n", sample); }         //json_exp: {"tag":"DEBUG","level":"DEBUG","message":"Fixed value=9\n","fields":{"sample":9}}
+        break; case __LINE__: { sample = 9; trice("dbg:Fixed value={}\n", sample); }         //kv_exp: tag=DEBUG level=DEBUG message="Fixed value=9\n" field.sample=9
+        //
+        //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+#endif // #if !TRICE_OFF
+
         break; case __LINE__: trice("sig:length modifier coverage for supported combinations\n" );
         break; case __LINE__: trice8 ("len:hh %hhd %hhi %hhu %hho %hhO %hhx %hhX %hhb\n", -128, -1, -1, -1, -1, -1, -1, 0xA5u );                                                                                           //exp: "time:        default: len:hh -128 -1 255 377 0o377 ff FF 10100101\n"
         break; case __LINE__: trice16("len:h %hd %hi %hu %ho %hO %hx %hX %hb\n", -32768, -1, -1, -1, -1, -1, -1, 0xA55Au );                                                                                                //exp: "time:        default: len:h -32768 -1 65535 177777 0o177777 ffff FFFF 1010010101011010\n"
@@ -439,7 +589,55 @@ void TriceCheck(int index) {
         break; case __LINE__: Trice64B(" %016x\n", b64, sizeof(b64) /sizeof(int64_t)  );         //exp: "time:    be16default:  0000000000000000 ffffffffffffffff fffffffffffffffe 3344555566666666\n"
         break; case __LINE__: trice64B(" %016x\n", b64, sizeof(b64) /sizeof(int64_t)  );         //exp: "time:        default:  0000000000000000 ffffffffffffffff fffffffffffffffe 3344555566666666\n"
         break; case __LINE__: trice64B("SIG: %016x\n", b64, sizeof(b64) /sizeof(int64_t)  );     //exp: "time:        default: SIG: 0000000000000000 ffffffffffffffff fffffffffffffffe 3344555566666666\n"
-#if TRICE_LEGACY_RPC_SUPPORT == 1
+#if TRICE_TX_ABC_SUPPORT == 1
+        break; case __LINE__: TRICE_C(iD(0), "abc:all:GetState",  0xc0de1234 );                                         //exp: "time:c0de1234default: abc:all:GetState\n"
+        break; case __LINE__: TRICe_C(iD(0), "abc:all:GetState",      0x6116 );                                         //exp: "time:    6116default: abc:all:GetState\n"
+        break; case __LINE__: TRIce_C(iD(0), "abc:all:GetState"              );                                         //exp: "time:        default: abc:all:GetState\n"
+        break; case __LINE__: TRiceC(        "abc:all:GetState",  0xc0de1234 );                                         //exp: "time:c0de1234default: abc:all:GetState\n"
+        break; case __LINE__: TriceC(        "abc:all:GetState",      0x6116 );                                         //exp: "time:    6116default: abc:all:GetState\n"
+        break; case __LINE__: triceC(        "abc:all:GetState"              );                                         //exp: "time:        default: abc:all:GetState\n"
+        break; case __LINE__: TRICE8_C(iD(0), "info:FunctionNameWa",  0xc0de1234, b8,  sizeof(b8) /sizeof(int8_t) );    //exp: "time:c0de1234default: info:FunctionNameWa(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)\n"
+        break; case __LINE__: TRICe8_C(iD(0), "info:FunctionNameWa",      0x6116, b8,  sizeof(b8) /sizeof(int8_t) );    //exp: "time:    6116default: info:FunctionNameWa(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)\n"
+        break; case __LINE__: TRIce8_C(iD(0), "info:FunctionNameWa",              b8,  sizeof(b8) /sizeof(int8_t) );    //exp: "time:        default: info:FunctionNameWa(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)\n"
+        break; case __LINE__: TRice8C("call:FunctionNameWb",          0xc0de1234, b8,  sizeof(b8) /sizeof(int8_t) );    //exp: "time:c0de1234default: call:FunctionNameWb(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)\n"
+        break; case __LINE__: Trice8C("call:FunctionNameWc",              0x6116, b8,  sizeof(b8) /sizeof(int8_t) );    //exp: "time:    6116default: call:FunctionNameWc(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)\n"
+        break; case __LINE__: trice8C("call:FunctionNameWd",                      b8,  sizeof(b8) /sizeof(int8_t) );    //exp: "time:        default: call:FunctionNameWd(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)\n"
+        break; case __LINE__: trice8C("call:FunctionNameWd",                      b8,                           0 );    //exp: "time:        default: call:FunctionNameWd\n"
+        break; case __LINE__: trice8C("call:FunctionNameWd",                      b8,                          23 );    //exp: "time:        default: call:FunctionNameWd(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)\n"
+        break; case __LINE__: trice8C("call:FunctionNameWd",                      b8,                          22 );    //exp: "time:        default: call:FunctionNameWd(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)\n"
+        break; case __LINE__: trice8C("call:FunctionNameWd",                      b8,                          21 );    //exp: "time:        default: call:FunctionNameWd(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)\n"
+        break; case __LINE__: TRICE16_C(iD(0), "info:FunctionNameXa", 0xc0de1234, b16, sizeof(b16)/sizeof(int16_t) );   //exp: "time:c0de1234default: info:FunctionNameXa(0000)(ffff)(fffe)(3344)\n"
+        break; case __LINE__: TRICe16_C(iD(0), "info:FunctionNameXa",     0x6116, b16, sizeof(b16)/sizeof(int16_t) );   //exp: "time:    6116default: info:FunctionNameXa(0000)(ffff)(fffe)(3344)\n"
+        break; case __LINE__: TRIce16_C(iD(0), "info:FunctionNameXa",             b16, sizeof(b16)/sizeof(int16_t) );   //exp: "time:        default: info:FunctionNameXa(0000)(ffff)(fffe)(3344)\n"
+        break; case __LINE__: TRice16C("call:FunctionNameXb",         0xc0de1234, b16, sizeof(b16)/sizeof(int16_t) );   //exp: "time:c0de1234default: call:FunctionNameXb(0000)(ffff)(fffe)(3344)\n"
+        break; case __LINE__: Trice16C("call:FunctionNameXc",             0x6116, b16, sizeof(b16)/sizeof(int16_t) );   //exp: "time:    6116default: call:FunctionNameXc(0000)(ffff)(fffe)(3344)\n"
+        break; case __LINE__: trice16C("call:FunctionNameXd",                     b16,                           0 );   //exp: "time:        default: call:FunctionNameXd\n"
+        break; case __LINE__: trice16C("call:FunctionNameXd",                     b16,                           1 );   //exp: "time:        default: call:FunctionNameXd(0000)\n"
+        break; case __LINE__: trice16C("call:FunctionNameXd",                     b16,                           2 );   //exp: "time:        default: call:FunctionNameXd(0000)(ffff)\n"
+        break; case __LINE__: trice16C("call:FunctionNameXd",                     b16,                           3 );   //exp: "time:        default: call:FunctionNameXd(0000)(ffff)(fffe)\n"
+        break; case __LINE__: trice16C("call:FunctionNameXd",                     b16, sizeof(b16)/sizeof(int16_t) );   //exp: "time:        default: call:FunctionNameXd(0000)(ffff)(fffe)(3344)\n"
+        break; case __LINE__: TRICE32_C(iD(0), "info:FunctionNameYa", 0xc0de1234, b32, sizeof(b32)/sizeof(int32_t) );   //exp: "time:c0de1234default: info:FunctionNameYa(00000000)(ffffffff)(fffffffe)(33445555)\n"
+        break; case __LINE__: TRICe32_C(iD(0), "info:FunctionNameYa",     0x6116, b32, sizeof(b32)/sizeof(int32_t) );   //exp: "time:    6116default: info:FunctionNameYa(00000000)(ffffffff)(fffffffe)(33445555)\n"
+        break; case __LINE__: TRIce32_C(iD(0), "info:FunctionNameYa",             b32,                           0 );   //exp: "time:        default: info:FunctionNameYa\n"
+        break; case __LINE__: TRIce32_C(iD(0), "info:FunctionNameYa",             b32,                           1 );   //exp: "time:        default: info:FunctionNameYa(00000000)\n"
+        break; case __LINE__: TRIce32_C(iD(0), "info:FunctionNameYa",             b32,                           2 );   //exp: "time:        default: info:FunctionNameYa(00000000)(ffffffff)\n"
+        break; case __LINE__: TRIce32_C(iD(0), "info:FunctionNameYa",             b32,                           3 );   //exp: "time:        default: info:FunctionNameYa(00000000)(ffffffff)(fffffffe)\n"
+        break; case __LINE__: TRIce32_C(iD(0), "info:FunctionNameYa",             b32, sizeof(b32)/sizeof(int32_t) );   //exp: "time:        default: info:FunctionNameYa(00000000)(ffffffff)(fffffffe)(33445555)\n"
+        break; case __LINE__: TRice32C("rpc:FunctionNameYb",          0xc0de1234, b32, sizeof(b32)/sizeof(int32_t) );   //exp: "time:c0de1234default: rpc:FunctionNameYb(00000000)(ffffffff)(fffffffe)(33445555)\n"
+        break; case __LINE__: Trice32C("rpc:FunctionNameYc",              0x6116, b32, sizeof(b32)/sizeof(int32_t) );   //exp: "time:    6116default: rpc:FunctionNameYc(00000000)(ffffffff)(fffffffe)(33445555)\n"
+        break; case __LINE__: trice32C("call:FunctionNameYd",                     b32, sizeof(b32)/sizeof(int32_t) );   //exp: "time:        default: call:FunctionNameYd(00000000)(ffffffff)(fffffffe)(33445555)\n"
+        break; case __LINE__: TRICE64_C(iD(0), "info:FunctionNameZa", 0xc0de1234, b64, sizeof(b64)/sizeof(int64_t) );   //exp: "time:c0de1234default: info:FunctionNameZa(0000000000000000)(ffffffffffffffff)(fffffffffffffffe)(3344555566666666)\n"
+        break; case __LINE__: TRICe64_C(iD(0), "info:FunctionNameZa",     0x6116, b64, sizeof(b64)/sizeof(int64_t) );   //exp: "time:    6116default: info:FunctionNameZa(0000000000000000)(ffffffffffffffff)(fffffffffffffffe)(3344555566666666)\n"
+        break; case __LINE__: TRIce64_C(iD(0), "info:FunctionNameZa",             b64, sizeof(b64)/sizeof(int64_t) );   //exp: "time:        default: info:FunctionNameZa(0000000000000000)(ffffffffffffffff)(fffffffffffffffe)(3344555566666666)\n"
+        break; case __LINE__: TRice64C("call:FunctionNameZb",         0xc0de1234, b64, sizeof(b64)/sizeof(int64_t) );   //exp: "time:c0de1234default: call:FunctionNameZb(0000000000000000)(ffffffffffffffff)(fffffffffffffffe)(3344555566666666)\n"
+        break; case __LINE__: Trice64C("RPC:FunctionNameZc",              0x6116, b64, sizeof(b64)/sizeof(int64_t) );   //exp: "time:    6116default: RPC:FunctionNameZc(0000000000000000)(ffffffffffffffff)(fffffffffffffffe)(3344555566666666)\n"
+        break; case __LINE__: trice64C("RPC:FunctionNameZd",                      b64,                           0 );   //exp: "time:        default: RPC:FunctionNameZd\n"
+        break; case __LINE__: trice64C("RPC:FunctionNameZd",                      b64,                           1 );   //exp: "time:        default: RPC:FunctionNameZd(0000000000000000)\n"
+        break; case __LINE__: trice64C("RPC:FunctionNameZd",                      b64,                           2 );   //exp: "time:        default: RPC:FunctionNameZd(0000000000000000)(ffffffffffffffff)\n"
+        break; case __LINE__: trice64C("RPC:FunctionNameZd",                      b64,                           3 );   //exp: "time:        default: RPC:FunctionNameZd(0000000000000000)(ffffffffffffffff)(fffffffffffffffe)\n"
+        break; case __LINE__: trice64C("RPC:FunctionNameZd",                      b64, sizeof(b64)/sizeof(int64_t) );   //exp: "time:        default: RPC:FunctionNameZd(0000000000000000)(ffffffffffffffff)(fffffffffffffffe)(3344555566666666)\n"
+#endif // #if TRICE_TX_ABC_SUPPORT == 1
+#if TRICE_LEGACY_RPC_SUPPORT == 1 // Deprecated F API: retain this block for legacy RPC compatibility tests; use C/ABC for new commands.
         break; case __LINE__: TRICE8_F(ID(0), "info:FunctionNameWa", b8,  sizeof(b8) /sizeof(int8_t) );    //exp: "time:feed3322default: info:FunctionNameWa(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)\n"
         break; case __LINE__: TRice8F("call:FunctionNameWb", b8,  sizeof(b8) /sizeof(int8_t) );            //exp: "time:feed3322default: call:FunctionNameWb(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)\n"
         break; case __LINE__: Trice8F("call:FunctionNameWc", b8,  sizeof(b8) /sizeof(int8_t) );            //exp: "time:    be16default: call:FunctionNameWc(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)(00)(ff)(fe)(33)(04)(05)(06)(07)(08)(09)(0a)(0b)\n"
@@ -478,7 +676,7 @@ void TriceCheck(int index) {
 
         break; case __LINE__: trice16("att: line %u\n", __LINE__ );
 
-        break; case __LINE__: exampleOfManualJSONencoding(); //exp: "time:    be16default: att:MyStructEvaluationFunction(json:ExA{Apple:-1, Birn:2, Fisch:2.781000})\n"
+        break; case __LINE__: exampleOfManualJSONencoding(); //exp: "time:    be16default: att:MyStructEvaluationFunction(json:ExA{Apple:-1, Birn:2, Fish:2.781000})\n"
         break; case __LINE__: TRICE(Id(0), "MSG:1/11 = %g\n", aFloat( 1.0f/11 ) ); //exp: "time:    be16default: MSG:1/11 = 0.09090909\n"
         break; case __LINE__: { //exp: "time:feed3322default: msg:x = 5.934 = 5.934, 5.934\n"
 #if !TRICE_OFF
@@ -542,8 +740,12 @@ void TriceCheck(int index) {
         break; case __LINE__: s = "café"; triceS("rd: ␣␣café 		%6s 		Width 6, right justify\n", s );     //exp: "time:        default: rd: ␣␣café 		  café 		Width 6, right justify\n"
         break; case __LINE__: s = "café"; triceS("rd: café␣␣ 		%-6s 		Width 6, left justify\n", s );      //exp: "time:        default: rd: café␣␣ 		café   		Width 6, left justify\n"
         break; case __LINE__: s = "café"; triceS("rd: \"café\" 		%q		Quoted string\n", s );             //exp: "time:        default: rd: \"café\" 		"café"		Quoted string\n"
-        break; case __LINE__: s = "café"; triceS("rd: 636166c3a9 		%x	Hex dump of byte values\n", s );   //exp: "time:        default: rd: 636166c3a9 		636166c3a9	Hex dump of byte values\n"
-        break; case __LINE__: s = "café"; triceS("rd: 63 61 66 c3 a9 	% x	Hex dump with spaces\n", s );    //exp: "time:        default: rd: 63 61 66 c3 a9 	63 61 66 c3 a9	Hex dump with spaces\n"
+#if TRICE_LOCAL_LOG == 0
+		// Byte-slice hex formatting is performed by the host decoder and is not
+		// part of target-side local string formatting.
+		break; case __LINE__: s = "café"; triceS("rd: 636166c3a9 		%x	Hex dump of byte values\n", s );   //exp: "time:        default: rd: 636166c3a9 		636166c3a9	Hex dump of byte values\n"
+		break; case __LINE__: s = "café"; triceS("rd: 63 61 66 c3 a9 	% x	Hex dump with spaces\n", s );    //exp: "time:        default: rd: 63 61 66 c3 a9 	63 61 66 c3 a9	Hex dump with spaces\n"
+#endif
 
         break; case __LINE__: trice16("att: line %u\n", __LINE__ );
         break; case __LINE__: exampleOfManualSerialization(); // ATTENTION: This occupies ~1024 bytes in one half buffer when double buffer ist used!
@@ -2144,8 +2346,12 @@ EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
                 trice("e:7");
                 trice("m:12");
                 trice("m:123\n");
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R15_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R15
                 trice("e:A"); trice("w:B"); trice("a:c");
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R15_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R15
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R16_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R16
                 trice("wr:d"); trice("rd:e\n"); trice("diag:f");
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R16_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R16
         }
 #if TRICE_CGO == 1 || defined(TRICE_FULL_CHECK)
         break; case __LINE__: trice("sig:TRICE8 with variable param count 1 to 12\n" );
@@ -2618,6 +2824,10 @@ EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
 #endif // #else // #ifdef TRICE_CHECK_MIN
 }
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
 // clang-format on
 
 #ifndef TRICE_CHECK_MIN
@@ -2640,27 +2850,59 @@ static int64_t DoubleToInt64(double f) {
 
 #endif
 
-//! SCOPY is a helper macro for struct serialization.
-#define SCOPY(element)                             \
-	do {                                           \
-		char const* n_SCOPY = #element;            \
-		size_t size_SCOPY = sizeof(src->element);  \
-		memcpy(p, &(src->element), size_SCOPY);    \
-		p += size_SCOPY;                           \
-		TRICE_S(ID(0), "rd:sizeof(%8s)", n_SCOPY); \
-		TRICE(ID(0), " = %d\n", size_SCOPY);       \
+//! Variant 1: SCOPY keeps copying and logging in a statement macro with data stringification and a replacement-owned semicolon.
+#define SCOPY(element)                            \
+	do {                                          \
+		char const* n_SCOPY = #element;           \
+		size_t size_SCOPY = sizeof(src->element); \
+		memcpy(p, &(src->element), size_SCOPY);   \
+		p += size_SCOPY;                          \
+		triceS("rd:sizeof(%8s)", n_SCOPY);        \
+		trice(" = %d\n", size_SCOPY);             \
 	} while (0);
 
-//! DCOPY is a helper macro for struct deserialization.
-#define DCOPY(element)                             \
-	do {                                           \
-		char const* n_DCOPY = #element;            \
-		size_t size_DCOPY = sizeof(dst->element);  \
-		memcpy(&(dst->element), p, size_DCOPY);    \
-		p += size_DCOPY;                           \
-		TRICE_S(ID(0), "rd:sizeof(%8s)", n_DCOPY); \
-		TRICE(ID(0), " = %d\n", size_DCOPY);       \
+//! Variant 1: DCOPY is the equivalent deserialization statement macro.
+#define DCOPY(element)                            \
+	do {                                          \
+		char const* n_DCOPY = #element;           \
+		size_t size_DCOPY = sizeof(dst->element); \
+		memcpy(&(dst->element), p, size_DCOPY);   \
+		p += size_DCOPY;                          \
+		triceS("rd:sizeof(%8s)", n_DCOPY);        \
+		trice(" = %d\n", size_DCOPY);             \
 	} while (0);
+
+#if !TRICE_OFF
+
+//! Variant 2: sCopyField implements serialization and logging as a normal inline function.
+static inline char* sCopyField(char* p, void const* field, size_t size, char const* name) {
+	memcpy(p, field, size);
+	triceS("rd:sizeof(%8s)", name);
+	trice(" = %d\n", size);
+	return p + size;
+}
+
+//! Variant 2: dCopyField implements deserialization and logging as a normal inline function.
+static inline char const* dCopyField(char const* p, void* field, size_t size, char const* name) {
+	memcpy(field, p, size);
+	triceS("rd:sizeof(%8s)", name);
+	trice(" = %d\n", size);
+	return p + size;
+}
+
+#endif
+
+//! Variant 3: SCOPY_VIA_FUNCTION retains token convenience while keeping Trice calls in the function.
+#define SCOPY_VIA_FUNCTION(element)                                         \
+	do {                                                                    \
+		p = sCopyField(p, &(src->element), sizeof(src->element), #element); \
+	} while (0)
+
+//! Variant 3: DCOPY_VIA_FUNCTION retains token convenience while keeping Trice calls in the function.
+#define DCOPY_VIA_FUNCTION(element)                                         \
+	do {                                                                    \
+		p = dCopyField(p, &(dst->element), sizeof(dst->element), #element); \
+	} while (0)
 
 typedef struct {
 	float x;
@@ -2674,9 +2916,11 @@ typedef struct {
 static int serializePoint(char* dst, const Point_t* src) {
 	char* p = dst;
 
-	SCOPY(x)
-	SCOPY(y)
-	SCOPY(rgb)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R17_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R17
+	SCOPY(x)                                                       // Variant 1: logging statement macro.
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R17_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R17
+	p = sCopyField(p, &src->y, sizeof(src->y), "y");               // Variant 2: direct inline-function call.
+	SCOPY_VIA_FUNCTION(rgb);                                       // Variant 3: Trice-free convenience macro.
 
 	return (int)(p - dst);
 }
@@ -2684,9 +2928,11 @@ static int serializePoint(char* dst, const Point_t* src) {
 static int deserializePoint(Point_t* const dst, const char* src) {
 	char const* p = src;
 
-	DCOPY(x)
-	DCOPY(y)
-	DCOPY(rgb)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R18_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R18
+	DCOPY(x)                                                       // Variant 1: logging statement macro.
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R18_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R18
+	p = dCopyField(p, &dst->y, sizeof(dst->y), "y");               // Variant 2: direct inline-function call.
+	DCOPY_VIA_FUNCTION(rgb);                                       // Variant 3: Trice-free convenience macro.
 
 	return (int)(p - src);
 }
@@ -2710,15 +2956,31 @@ typedef struct {
 static int serializeTryout(char* dst, const Tryout_t* src) {
 	char* p = dst;
 
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R19_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R19
 	SCOPY(z)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R19_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R19
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R20_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R20
 	SCOPY(u)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R20_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R20
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R21_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R21
 	SCOPY(s)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R21_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R21
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R22_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R22
 	SCOPY(addr)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R22_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R22
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R23_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R23
 	SCOPY(x)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R23_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R23
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R24_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R24
 	SCOPY(y)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R24_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R24
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R25_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R25
 	SCOPY(names)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R25_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R25
 	p += serializePoint(p, src->point);
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R26_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R26
 	SCOPY(bitmask)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R26_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R26
 
 	return (int)(p - dst);
 }
@@ -2726,15 +2988,31 @@ static int serializeTryout(char* dst, const Tryout_t* src) {
 static int deserializeTryout(Tryout_t* const dst, const char* src) {
 	char const* p = src;
 
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R27_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R27
 	DCOPY(z)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R27_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R27
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R28_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R28
 	DCOPY(u)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R28_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R28
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R29_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R29
 	DCOPY(s)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R29_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R29
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R30_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R30
 	DCOPY(addr)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R30_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R30
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R31_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R31
 	DCOPY(x)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R31_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R31
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R32_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R32
 	DCOPY(y)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R32_end.h"   // trice-bind: generated rebase end KE43C28474024C67C_R32
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R33_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R33
 	DCOPY(names)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R33_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R33
 	p += deserializePoint(dst->point, p);
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R34_begin.h" // trice-bind: generated rebase begin KE43C28474024C67C_R34
 	DCOPY(bitmask)
+#include "trice_sidecar_triceCheck_c_E43C28474024C67C_R34_end.h" // trice-bind: generated rebase end KE43C28474024C67C_R34
 
 	return (int)(p - src);
 }
@@ -2797,10 +3075,14 @@ static void exampleOfManualSerialization(void) {
 
 	TRICE(Id(0), "inf:sizeOf(Trypout) = %d, buffer length = %d\n", sizeof(tx), len);
 
-        #if TRICE_LEGACY_RPC_SUPPORT == 1
+#if TRICE_LEGACY_RPC_SUPPORT == 1 // Deprecated F API: retained for the original serialization example.
+#if TRICE_LOCAL_LOG == 0
+	// Function/RPC records are dispatched by a receiver and have no local text
+	// representation. The surrounding serialization log remains enabled.
 	TRICE8_F(Id(0), "info:TryoutStructFunction", &tx, sizeof(tx));
 	TRICE8_F(Id(0), "info:TryoutBufferFunction", dst, len); // lint !e670
-        #endif // #if TRICE_LEGACY_RPC_SUPPORT == 1
+#endif
+#endif // #if TRICE_LEGACY_RPC_SUPPORT == 1
 }
 
 static void exampleOfManualJSONencoding(void) {
@@ -2811,7 +3093,7 @@ static void exampleOfManualJSONencoding(void) {
 	} Ex_t;
 	Ex_t Ex = {-1, 2, (float)2.781};
 #endif
-	Trice("att:MyStructEvaluationFunction(json:ExA{Apple:%d, Birn:%u, Fisch:%f})\n", Ex.Apple, Ex.Birn, aFloat(Ex.Fish));
+	Trice("att:MyStructEvaluationFunction(json:ExA{{Apple:{Apple:%d}, Birn:{Birn:%u}, Fish:{Fish:%f}}})\n", Ex.Apple, Ex.Birn, aFloat(Ex.Fish));
 }
 
 static void dynString(int n) {
@@ -2819,26 +3101,26 @@ static void dynString(int n) {
 	const size_t l = strlen(s);
 	size_t N_dynString = (size_t)n; // avoid warning: comparison of integer expressions of different signedness: 'int' and 'size_t'
 	N_dynString = N_dynString < l ? N_dynString : l;
-	// trice("sig:%3d:", n ); - this gets overwritten in CGO_Test case, so we avoid it to keep testing simple.
+	// The Trice statement for "sig:%3d:" gets overwritten in the CGO test case, so we avoid it here to keep testing simple.
 	TRICE_N(id(0), "wr:%s\n", s, N_dynString);
 }
 
 static int Test_triceAssertOrReturnValue(int flag) {
-    triceAssertOrReturnValue("ASSERT:flag not true!\n", flag != 0, 0);
+	triceAssertOrReturnValue("ASSERT:flag not true!\n", flag != 0, 0);
 
-    return 1;
+	return 1;
 }
 
 static int Test_TriceAssertOrReturnValue(int flag) {
-    TriceAssertOrReturnValue("ASSERT:flag not true!\n", flag != 0, 0);
+	TriceAssertOrReturnValue("ASSERT:flag not true!\n", flag != 0, 0);
 
-    return 1;
+	return 1;
 }
 
 static int Test_TRiceAssertOrReturnValue(int flag) {
-    TRiceAssertOrReturnValue("ASSERT:flag not true!\n", flag != 0, 0);
+	TRiceAssertOrReturnValue("ASSERT:flag not true!\n", flag != 0, 0);
 
-    return 1;
+	return 1;
 }
 
 #endif // #ifndef TRICE_CHECK_MIN

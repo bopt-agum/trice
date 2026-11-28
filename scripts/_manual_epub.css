@@ -1,0 +1,46 @@
+/* Reflow with reader-selected fonts while keeping technical examples legible. */
+body { line-height: 1.4; }
+/* Some reader fonts lack the hollow-circle/square markers used for nested
+   lists. Reuse the ordinary bullet at every depth, including book contents. */
+ul, ul ul, ul ul ul { list-style-type: disc; }
+/* Chapter labels already contain their numbers. Pandoc's EPUB navigation is
+   an ordered list, whose own counters would add a second, misleading number. */
+nav#toc ol, nav#toc li { list-style-type: none; }
+img { max-width: 100%; height: auto; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+code { font-family: monospace; }
+pre code { font-size: 0.85em; }
+/* Pandoc's highlighting uses a more specific white-space: pre rule. Override
+   it explicitly and allow code to split across reader pages instead of clipping. */
+pre, pre > code.sourceCode {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-wrap: break-word;
+}
+div.sourceCode, pre, pre > code {
+  max-width: 100%;
+  overflow: visible;
+  break-inside: auto;
+  page-break-inside: auto;
+}
+/* Inline line spans can wrap and paginate; inline-block spans stay indivisible. */
+pre > code.sourceCode > span {
+  display: inline;
+  padding-left: 0;
+  text-indent: 0;
+}
+/* Long macro names must not determine the minimum width of the whole table.
+   Fixed layout keeps every column on the page, including in older readers. */
+table { width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.85em; }
+th, td {
+  border: 1px solid #888;
+  padding: 0.3em;
+  vertical-align: top;
+  white-space: normal;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+/* Keep identifiers copyable: wrap visually without adding spaces or hyphens.
+   break-all also works in readers that ignore overflow-wrap: anywhere. */
+th code, td code { white-space: pre-wrap; word-break: break-all; }
+h1, h2, h3, h4 { break-after: avoid; }

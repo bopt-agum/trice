@@ -5,7 +5,6 @@
 //! \file triceUart.c
 //! \brief trice Uart implementation.
 
-
 #include "trice.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -28,12 +27,12 @@ static unsigned triceOutIndexUartA = 0;
 //! \param nByte is the number of bytes to transfer
 TRICE_WEAK void TriceNonBlockingWriteUartA(const void* buf, size_t nByte) {
 #if TRICE_CGO == 1 // automated tests
-                   // Having TRICE_CGO here is not perfect, but the alternative would be an additional triceUart_defaults.c file,
-                   // containing the TRICE_WEAK definitions and demanding additional code. This file
-                   // would be not included for the CGO tests. But then also the internal static variables may be problematic.
-                   // The point is, that TRICE_WEAK gets used during link time and not earlier. For the CGO tests all files
-                   // get compiled in one big object and the C-compiler sees then 2 definitions of TriceNonBlockingWriteUartA
-                   // in the same object throwing an error then.
+	               // Having TRICE_CGO here is not perfect, but the alternative would be an additional triceUart_defaults.c file,
+	               // containing the TRICE_WEAK definitions and demanding additional code. This file
+	               // would be not included for the CGO tests. But then also the internal static variables may be problematic.
+	               // The point is, that TRICE_WEAK gets used during link time and not earlier. For the CGO tests all files
+	               // get compiled in one big object and the C-compiler sees then 2 definitions of TriceNonBlockingWriteUartA
+	               // in the same object throwing an error then.
 	TriceWriteDeviceCgo(buf, nByte);
 #else  // #if TRICE_CGO == 1// automated tests
 	TRICE_ENTER_CRITICAL_SECTION
@@ -89,7 +88,7 @@ void triceServeTransmitUartA(void) {
 
 #endif // #if TRICE_DEFERRED_UARTA == 1
 
-#if TRICE_DEFERRED_UARTB == 1
+#if TRICE_DEFERRED_UARTB == 1 && TRICE_BACKEND_ACTIVE
 
 #include "triceUart.h" // User has to provide this hardware-specific file, see examples folders.
 
@@ -109,7 +108,7 @@ TRICE_WEAK void TriceNonBlockingWriteUartB(const void* buf, size_t nByte) {
 #if TRICE_CGO == 1 // automated tests
 	TriceWriteDeviceCgo(buf, nByte);
 #else  // #if TRICE_CGO == 1// automated tests
-	triceOutBufferUartB = (const uint8_t*) buf;
+	triceOutBufferUartB = (const uint8_t*)buf;
 	triceOutIndexUartB = 0;
 	triceOutCountUartB = nByte;
 	triceTriggerTransmitUartB();
@@ -144,4 +143,4 @@ void triceTriggerTransmitUartB(void) {
 	}
 }
 
-#endif // #if TRICE_DEFERRED_UARTA == 1 && TRICE_BACKEND_ACTIVE
+#endif // #if TRICE_DEFERRED_UARTB == 1 && TRICE_BACKEND_ACTIVE

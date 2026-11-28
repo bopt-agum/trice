@@ -1,1 +1,1 @@
-# Look at the [TriceUserManual.md](./TriceUserManual.md) - other files here only links ⚓
+Start reading with the [Trice Guide](./TriceGuide.md).

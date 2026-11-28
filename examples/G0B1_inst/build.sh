@@ -1,34 +1,28 @@
 #!/usr/bin/env bash
 #
-# Simple and CI-safe build script (pattern-preserving version).
-#
-# Main idea:
-# - Always run relative to the script location (NOT the caller's working directory).
-# - Use strict error handling, so CI fails immediately and clearly.
-# - Run `trice clean` automatically after a successful `trice insert`, even if
-#   the build fails or the user aborts the script with Ctrl-C.
-#
-# Cleanup / Ctrl-C behavior:
-# - This script may modify source files indirectly by calling:
-#
-#       trice_insertIDs_in_examples_and_test_folder.sh
-#
-# - After that point, the repository should be cleaned again by calling:
-#
-#       trice_cleanIDs_in_examples_and_test_folder.sh
-#
-# - The cleanup is intentionally handled in this outer script, because this is
-#   the level that knows the complete sequence:
-#
-#       pre-clean -> optional insert -> gcc build -> final clean
-#                 -> optional TRICE_OFF verification build without IDs
-#
-# TRICE_OFF special case:
-# - With TRICE_OFF=1, this script intentionally skips `trice insert`.
-# - Therefore the first gcc build and the additional verification build both run
-#   without inserted IDs, as before.
+# Usage: ./build.sh                    (normal firmware build)
+#        ./build.sh TRICE_OFF=1        (compile without Trice logging)
+#        ./build.sh 98                 (fast clock-count benchmark)
+# Build the firmware; this script does not flash the board.
+# Requires Bash, make, Trice and the Arm GNU toolchain in PATH.
+# Library/image details: ../../docs/rm/memory_usage.md
+# Normal standalone builds prepare Bind headers before compiling.
+# Repository tests can supply an Insert workflow instead. Cleanup then removes
+# the temporary IDs on success, failure or Ctrl-C; keep those safeguards intact.
+# Advanced check: ./build.sh --x0-matrix builds the four logging/X0 combinations.
+# The helpers below handle that cleanup. The actual build commands follow them.
 
 set -euo pipefail
+
+# Use one CLI for both compilers before any source preparation or build setup.
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../_010_build_cli.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../_010_build_cli.sh"
+parse_example_build_cli "$0" '0 or 98' g0b1-clock-benchmark "$@"
+if [ "$check_only" -eq 1 ]; then
+  check_example_build_tools gcc
+  exit 0
+fi
 
 # ------------------------------------------------------------------------------
 # 1) Resolve stable directories
@@ -108,7 +102,7 @@ run_trice_clean_if_needed() {
     set +e
     (
       cd "${ROOT}" || exit 1
-      bash "${ROOT}/trice_cleanIDs_in_examples_and_test_folder.sh"
+      bash "${ROOT}/scripts/_240_legacy_clean_ids.sh"
     )
     clean_status=$?
     set -e
@@ -171,86 +165,38 @@ trap 'cleanup_and_exit 143' TERM
 # 3a) Optional TRICE_OFF / typeX0 compilation matrix
 # ------------------------------------------------------------------------------
 
-if [ "$#" -eq 1 ] && [ "$1" = "--x0-matrix" ]; then
-  # The matrix deliberately reuses this script's normal one-build path. That
-  # keeps ID insertion, cleanup, build environment loading and TRICE_OFF
-  # verification behavior identical to the ordinary example build.
-  for off_value in 0 1; do
-    for x0_value in 0 1; do
-      echo "x0-matrix: TRICE_OFF=${off_value} TRICE_X0_COUNTED_BUFFER_SUPPORT=${x0_value}"
-      "${SCRIPT_DIR}/build.sh" "TRICE_OFF=${off_value}" "TRICE_X0_COUNTED_BUFFER_SUPPORT=${x0_value}"
-    done
-  done
-
-  trap - INT TERM EXIT
-  exit 0
-fi
-
-for arg in "$@"; do
-  if [ "$arg" = "--x0-matrix" ]; then
-    echo "usage: ./build.sh --x0-matrix" >&2
-    echo "       or pass compiler defines without --x0-matrix" >&2
-    exit 2
-  fi
-done
+# The shared CLI dispatches the matrix through this same compiler entry point.
 
 # ------------------------------------------------------------------------------
 # 3) Build TRICE_FLAGS and detect TRICE_OFF
 # ------------------------------------------------------------------------------
 
-# Initialize an empty string for the compiler defines passed to make.
-flags=""
-
-# Track TRICE_OFF=1 explicitly. This controls whether IDs are inserted before
-# the first build and whether the additional no-ID verification build runs.
-triceOFF="0"
-
-# Loop through all arguments.
-#
-# Keep the original pattern-preserving behavior:
-#   TRICE_OFF=1
-# becomes:
-#   -DTRICE_OFF=1
-#
-# and arbitrary other arguments become -D... as before.
-for arg in "$@"; do
-  if [ "${arg}" = "TRICE_OFF=1" ]; then
-    triceOFF="1"
-
-    # Keep compatibility with existing scripts/env if anything downstream
-    # expects this exported shell variable.
-    export triceOFF="1"
-  fi
-
-  flags="${flags}-D${arg} "
-done
+# The shared parser supplies flags and detects TRICE_OFF before side effects.
+if [ "$triceOFF" = 1 ]; then
+  export triceOFF
+fi
 
 # ------------------------------------------------------------------------------
 # 4) Run TRICE scripts
 # ------------------------------------------------------------------------------
 
-# Always start from a cleaned state.
-#
-# This pre-clean also helps editors show the Trice IDs cleaned state before the
-# build starts.
-#
-# This pre-clean is intentionally not guarded by ids_inserted. If it fails, the
-# script should fail immediately because the starting state is not trustworthy.
-cd "${ROOT}"
-bash "${ROOT}/trice_cleanIDs_in_examples_and_test_folder.sh"
+# Bound sources need generated sidecar headers and their include path even when
+# this script is called directly instead of through the aggregate test wrapper.
+# shellcheck source=../_020_prepare_trice_bind.sh
+source "${ROOT}/examples/_020_prepare_trice_bind.sh"
+prepare_trice_bind_build "${ROOT}"
 
-if [ "${triceOFF}" != "1" ]; then
-  # Insert IDs before the normal gcc build.
-  #
-  # Trice is called here and not within make, to guarantee it is finished before
-  # any make job starts.
-  #
-  # custom aliases should be excluded or without IDs, when translating with
-  # TRICE_OFF=1. Therefore insert is skipped in the TRICE_OFF=1 case.
-  #
-  # After this command succeeds, cleanup must run trice clean on every exit path.
-  bash "${ROOT}/trice_insertIDs_in_examples_and_test_folder.sh"
-  ids_inserted=1
+# A managed test wrapper or the direct Bind preparation owns the source state.
+# Only the legacy fallback needs to modify and later restore the sources.
+if [ "${TRICE_ID_WORKFLOW_OWNER:-0}" != "1" ]; then
+  cd "${ROOT}"
+  bash "${ROOT}/scripts/_240_legacy_clean_ids.sh"
+
+  if [ "${triceOFF}" != "1" ]; then
+    # Custom aliases should be excluded or ID-free when TRICE_OFF is selected.
+    bash "${ROOT}/scripts/_230_legacy_insert_ids.sh"
+    ids_inserted=1
+  fi
 fi
 
 # ------------------------------------------------------------------------------
@@ -258,13 +204,31 @@ fi
 # ------------------------------------------------------------------------------
 
 # shellcheck disable=SC1091
-source "${ROOT}/scripts/_setup_build_environment.sh"
+source "${ROOT}/scripts/_150_setup_build_environment.sh"
 
-# Provide a default if _setup_build_environment.sh does not set MAKE_JOBS.
+# Provide a default if _150_setup_build_environment.sh does not set MAKE_JOBS.
 : "${MAKE_JOBS:=-j2}"
 
 # Ensure we build from the example directory, where the Makefile is expected.
 cd "${SCRIPT_DIR}"
+
+# Make cannot detect command-line define or ID-workflow changes from object
+# dependencies. Record both inputs beside the objects and clean only when that
+# build signature changes. A missing signature beside existing objects is
+# treated as unknown state and therefore triggers one compatibility clean.
+build_state_dir="${SCRIPT_DIR}/out.gcc"
+build_signature_file="${build_state_dir}/.trice-build-signature"
+build_signature="workflow=${TRICE_ID_WORKFLOW:-legacy};flags=${flags}"
+previous_build_signature=""
+if [ -f "${build_signature_file}" ]; then
+  IFS= read -r previous_build_signature <"${build_signature_file}" || true
+fi
+if [ -d "${build_state_dir}" ] && [ "${previous_build_signature}" != "${build_signature}" ]; then
+  echo "Build configuration changed; cleaning out.gcc"
+  make clean
+fi
+mkdir -p "${build_state_dir}"
+printf '%s\n' "${build_signature}" >"${build_signature_file}"
 
 # We translate here with inserted IDs in the normal case, and without inserted IDs
 # in the TRICE_OFF=1 case. In both cases, we expect no warnings.
@@ -295,6 +259,8 @@ if [ "${triceOFF}" = "1" ]; then
   cd "${SCRIPT_DIR}"
 
   make clean
+  mkdir -p "${build_state_dir}"
+  printf '%s\n' "${build_signature}" >"${build_signature_file}"
   make ${MAKE_JOBS} TRICE_FLAGS="${flags}" gcc
 fi
 

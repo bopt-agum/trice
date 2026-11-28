@@ -32,6 +32,7 @@ DEBUG = 1
 # C sources
 C_SOURCES =  \
 Core/Src/main.c \
+Core/Src/triceFast.c \
 Core/Src/app_freertos.c \
 Core/Src/stm32g0xx_it.c \
 Core/Src/stm32g0xx_hal_msp.c \
@@ -72,26 +73,9 @@ Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM0/port.c
 #Core/Src/sysmem.c 
 #Core/Src/syscalls.c
 
-# trice lib
-C_SOURCES += \
-../../src/cobsDecode.c \
-../../src/cobsEncode.c \
-../../src/SEGGER_RTT.c \
-../../src/tcobsv1Decode.c \
-../../src/tcobsv1Encode.c \
-../../src/trice.c \
-../../src/trice8.c \
-../../src/trice16.c \
-../../src/trice32.c \
-../../src/trice64.c \
-../../src/triceUart.c \
-../../src/triceAuxiliary.c \
-../../src/triceDoubleBuffer.c \
-../../src/triceRingBuffer.c \
-../../src/triceStackBuffer.c \
-../../src/triceStaticBuffer.c \
-../../src/triceX0.c \
-../../src/xtea.c 
+# Compile the complete Trice library; project headers keep their precedence.
+# Details: ../../docs/rm/memory_usage.md
+C_SOURCES += $(wildcard ../../src/*.c)
 
 # examples
 C_SOURCES += \
@@ -129,6 +113,7 @@ AS_INCLUDES =  \
 # C includes
 C_INCLUDES =  \
 -ICore/Inc \
+$(if $(TRICE_BIND_INCLUDE_DIR),-I"$(TRICE_BIND_INCLUDE_DIR)") \
 -IDrivers/STM32G0xx_HAL_Driver/Inc \
 -IDrivers/STM32G0xx_HAL_Driver/Inc/Legacy \
 -IMiddlewares/Third_Party/FreeRTOS/Source/include \
@@ -138,7 +123,8 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Include
 
 C_INCLUDES += \
--I../../src
+-I../../src \
+-I../../src/default_conf
 
 include flags.mak
 

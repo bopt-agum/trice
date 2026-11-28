@@ -16,7 +16,18 @@ Contributions are welcome, especially:
 
 ## Tests
 
+Use [Running the Tests](docs/rm/target_tests.md) for the complete suite, focused checks and native CI. [Test Internals](docs/rm/target_test_internals.md#add-or-change-a-test) explains adding cases and maintaining the CGO harness.
+
 Use `github.com/stretchr/testify/assert` for new assertion-style Go tests to keep the test style consistent across the repository.
+
+## Continuing a Codex task on another computer
+
+Use `handsoff <tag>` to record a concise task handover, then commit and transfer
+the repository changes. On the destination, use `handson <tag>` to load and
+verify that handover before issuing the next task. See the
+[tagged handover rules](AGENTS.md#tagged-handovers) for the exact behavior.
+The former profile-transfer scripts are archived; they are not required for
+this Git-based workflow.
 
 ## License of contributions
 

@@ -5,7 +5,6 @@
 //! \file triceOff.h
 //! \brief trice Off declarations and macros.
 
-
 #ifndef TRICE_OFF_H_
 #define TRICE_OFF_H_
 
@@ -113,30 +112,88 @@
 // Taking advantage of the variadic mechanism to use correct define.
 
 // triceAssertOrReturn
-#define triceAssertOrReturn_2(msg, flag) do {if (!(flag)) {return;}} while(0)
-#define TriceAssertOrReturn_2(msg, flag) do {if (!(flag)) {return;}} while(0)
-#define TRiceAssertOrReturn_2(msg, flag) do {if (!(flag)) {return;}} while(0)
-#define triceAssertOrReturn_3(idN, msg, flag) do {if (!(flag)) {return;}} while(0)
-#define TriceAssertOrReturn_3(idN, msg, flag) do {if (!(flag)) {return;}} while(0)
-#define TRiceAssertOrReturn_3(idN, msg, flag) do {if (!(flag)) {return;}} while(0)
+#define triceAssertOrReturn_2(msg, flag) \
+	do {                                 \
+		if (!(flag)) {                   \
+			return;                      \
+		}                                \
+	} while (0)
+#define TriceAssertOrReturn_2(msg, flag) \
+	do {                                 \
+		if (!(flag)) {                   \
+			return;                      \
+		}                                \
+	} while (0)
+#define TRiceAssertOrReturn_2(msg, flag) \
+	do {                                 \
+		if (!(flag)) {                   \
+			return;                      \
+		}                                \
+	} while (0)
+#define triceAssertOrReturn_3(idN, msg, flag) \
+	do {                                      \
+		if (!(flag)) {                        \
+			return;                           \
+		}                                     \
+	} while (0)
+#define TriceAssertOrReturn_3(idN, msg, flag) \
+	do {                                      \
+		if (!(flag)) {                        \
+			return;                           \
+		}                                     \
+	} while (0)
+#define TRiceAssertOrReturn_3(idN, msg, flag) \
+	do {                                      \
+		if (!(flag)) {                        \
+			return;                           \
+		}                                     \
+	} while (0)
 
 #define triceAssertOrReturn(...) TRICE_CONCAT2(triceAssertOrReturn_, TRICE_COUNT_ARGUMENTS(__VA_ARGS__))(__VA_ARGS__)
 #define TriceAssertOrReturn(...) TRICE_CONCAT2(TriceAssertOrReturn_, TRICE_COUNT_ARGUMENTS(__VA_ARGS__))(__VA_ARGS__)
 #define TRiceAssertOrReturn(...) TRICE_CONCAT2(TRiceAssertOrReturn_, TRICE_COUNT_ARGUMENTS(__VA_ARGS__))(__VA_ARGS__)
 
-
 // triceAssertOrReturnValue
-#define triceAssertOrReturnValue_3(msg, flag, value) do {if (!(flag)) {return (value);}} while(0)
-#define TriceAssertOrReturnValue_3(msg, flag, value) do {if (!(flag)) {return (value);}} while(0)
-#define TRiceAssertOrReturnValue_3(msg, flag, value) do {if (!(flag)) {return (value);}} while(0)
-#define triceAssertOrReturnValue_4(idN, msg, flag, value) do {if (!(flag)) {return (value);}} while(0)
-#define TriceAssertOrReturnValue_4(idN, msg, flag, value) do {if (!(flag)) {return (value);}} while(0)
-#define TRiceAssertOrReturnValue_4(idN, msg, flag, value) do {if (!(flag)) {return (value);}} while(0)
+#define triceAssertOrReturnValue_3(msg, flag, value) \
+	do {                                             \
+		if (!(flag)) {                               \
+			return (value);                          \
+		}                                            \
+	} while (0)
+#define TriceAssertOrReturnValue_3(msg, flag, value) \
+	do {                                             \
+		if (!(flag)) {                               \
+			return (value);                          \
+		}                                            \
+	} while (0)
+#define TRiceAssertOrReturnValue_3(msg, flag, value) \
+	do {                                             \
+		if (!(flag)) {                               \
+			return (value);                          \
+		}                                            \
+	} while (0)
+#define triceAssertOrReturnValue_4(idN, msg, flag, value) \
+	do {                                                  \
+		if (!(flag)) {                                    \
+			return (value);                               \
+		}                                                 \
+	} while (0)
+#define TriceAssertOrReturnValue_4(idN, msg, flag, value) \
+	do {                                                  \
+		if (!(flag)) {                                    \
+			return (value);                               \
+		}                                                 \
+	} while (0)
+#define TRiceAssertOrReturnValue_4(idN, msg, flag, value) \
+	do {                                                  \
+		if (!(flag)) {                                    \
+			return (value);                               \
+		}                                                 \
+	} while (0)
 
 #define triceAssertOrReturnValue(...) TRICE_CONCAT2(triceAssertOrReturnValue_, TRICE_COUNT_ARGUMENTS(__VA_ARGS__))(__VA_ARGS__)
 #define TriceAssertOrReturnValue(...) TRICE_CONCAT2(TriceAssertOrReturnValue_, TRICE_COUNT_ARGUMENTS(__VA_ARGS__))(__VA_ARGS__)
 #define TRiceAssertOrReturnValue(...) TRICE_CONCAT2(TRiceAssertOrReturnValue_, TRICE_COUNT_ARGUMENTS(__VA_ARGS__))(__VA_ARGS__)
-
 
 // All following macros are defined without ID and as variadic, to avoid editor warnings for TRICE_CLEAN == 1 or TRICE_OFF == 1
 
@@ -180,6 +237,39 @@
 #define trice64(...)
 #define Trice64(...)
 #define TRice64(...)
+
+// Trice ABC macros stay compilable in TRICE_OFF/TRICE_CLEAN builds without
+// providing active command transmit support.
+#define TRIce_C(...)
+#define TRICe_C(...)
+#define TRICE_C(...)
+#define TRIce8_C(...)
+#define TRICe8_C(...)
+#define TRICE8_C(...)
+#define TRIce16_C(...)
+#define TRICe16_C(...)
+#define TRICE16_C(...)
+#define TRIce32_C(...)
+#define TRICe32_C(...)
+#define TRICE32_C(...)
+#define TRIce64_C(...)
+#define TRICe64_C(...)
+#define TRICE64_C(...)
+#define triceC(...)
+#define TriceC(...)
+#define TRiceC(...)
+#define trice8C(...)
+#define Trice8C(...)
+#define TRice8C(...)
+#define trice16C(...)
+#define Trice16C(...)
+#define TRice16C(...)
+#define trice32C(...)
+#define Trice32C(...)
+#define TRice32C(...)
+#define trice64C(...)
+#define Trice64C(...)
+#define TRice64C(...)
 
 #define TRICE_0(...)
 #define TRICE_1(fmt, v0, ...) TRICE_UNUSED(v0)
@@ -481,6 +571,5 @@
 #define TRice64_10(fmt, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, ...) TRICE_UNUSED(v0) TRICE_UNUSED(v1) TRICE_UNUSED(v2) TRICE_UNUSED(v3) TRICE_UNUSED(v4) TRICE_UNUSED(v5) TRICE_UNUSED(v6) TRICE_UNUSED(v7) TRICE_UNUSED(v8) TRICE_UNUSED(v9)
 #define TRice64_11(fmt, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, ...) TRICE_UNUSED(v0) TRICE_UNUSED(v1) TRICE_UNUSED(v2) TRICE_UNUSED(v3) TRICE_UNUSED(v4) TRICE_UNUSED(v5) TRICE_UNUSED(v6) TRICE_UNUSED(v7) TRICE_UNUSED(v8) TRICE_UNUSED(v9) TRICE_UNUSED(v10)
 #define TRice64_12(fmt, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, ...) TRICE_UNUSED(v0) TRICE_UNUSED(v1) TRICE_UNUSED(v2) TRICE_UNUSED(v3) TRICE_UNUSED(v4) TRICE_UNUSED(v5) TRICE_UNUSED(v6) TRICE_UNUSED(v7) TRICE_UNUSED(v8) TRICE_UNUSED(v9) TRICE_UNUSED(v10) TRICE_UNUSED(v11)
-// clang-format on
 
 #endif // #ifndef TRICE_OFF_H_

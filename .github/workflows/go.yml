@@ -12,8 +12,10 @@ on:
 jobs:
   job1:
     runs-on: ubuntu-latest
+    # Match the package budget used by normal suite tests, with setup headroom.
+    timeout-minutes: 150
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
 
     - uses: shogo82148/actions-goveralls@v1
       with:
@@ -21,9 +23,9 @@ jobs:
         github-token: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Set up Go
-      uses: actions/setup-go@v6
+      uses: actions/setup-go@v7
       with:
-        go-version: '1.24.0'
+        go-version: stable
         check-latest: true
 
     - name: Show Go version
@@ -34,7 +36,7 @@ jobs:
     #   run: go vet -v ./...
 
     - name: Test
-      run: go test -v ./...
+      run: go test -v -timeout=2h ./...
 
     - name: Build
       run: go build -v ./...

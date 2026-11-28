@@ -19,6 +19,7 @@ import (
 	"github.com/rokath/trice/internal/id"
 	"github.com/rokath/trice/pkg/cipher"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // doTableTest is the universal decoder test sequence.
@@ -80,6 +81,204 @@ func TestTREX(t *testing.T) {
 	var out bytes.Buffer
 	doTableTest(t, &out, New, decoder.LittleEndian, tt)
 	assert.Equal(t, "", out.String())
+}
+
+// TestTREXVisRecordCapture verifies that a successful numeric Read retains typed data before text formatting.
+func TestTREXVisRecordCapture(t *testing.T) {
+	oldFraming := decoder.PackageFraming
+	oldInitialCycle := decoder.InitialCycle
+	oldAddNewline := AddNewlineToEachTriceMessage
+	t.Cleanup(func() {
+		decoder.PackageFraming = oldFraming
+		decoder.InitialCycle = oldInitialCycle
+		AddNewlineToEachTriceMessage = oldAddNewline
+	})
+
+	decoder.PackageFraming = "TCOBSv1"
+	decoder.InitialCycle = true
+	AddNewlineToEachTriceMessage = false
+	lut := id.TriceIDLookUp{
+		3713: {
+			Type: "TRICE16",
+			Strg: `msg:value=%d\n`,
+		},
+	}
+	dec := New(
+		io.Discard,
+		lut,
+		new(sync.RWMutex),
+		id.TriceIDLookUpLI{},
+		bytes.NewReader([]byte{0x81, 0x8e, 0x09, 0x23, 0xc0, 0x02, 0xb8, 0x01, 0xa4, 0x00}),
+		decoder.LittleEndian,
+	).(*trexDec)
+	_, available := dec.VisRecord()
+	assert.False(t, available)
+	dec.SetVisRecordEnabled(true)
+	_, available = dec.VisRecord()
+	assert.False(t, available)
+
+	buffer := make([]byte, decoder.DefaultSize)
+	count, err := dec.Read(buffer)
+	require.NoError(t, err)
+	assert.Equal(t, "msg:value=440\\n", string(buffer[:count]))
+
+	record, available := dec.VisRecord()
+	require.True(t, available)
+	assert.Equal(t, id.TriceID(3713), record.ID)
+	assert.Equal(t, "TRICE16", record.Type)
+	assert.Equal(t, `msg:value=%d\n`, record.Format)
+	assert.Equal(t, uint64(9), record.Stamp)
+	assert.Equal(t, 16, record.StampBits)
+	assert.True(t, record.SingleLine)
+	assert.Equal(t, 1, record.ValueCount)
+	assert.Equal(t, decoder.VisValueSigned, record.Values[0].Kind)
+	assert.Equal(t, 16, record.Values[0].Bits)
+	assert.Equal(t, int64(440), record.Values[0].Signed)
+
+	dec.SetInput(bytes.NewReader(nil))
+	count, err = dec.Read(buffer)
+	require.ErrorIs(t, err, io.EOF)
+	assert.Zero(t, count)
+	_, available = dec.VisRecord()
+	assert.False(t, available)
+
+	dec.SetVisRecordEnabled(false)
+}
+
+// TestTREXVisRecordRetainsAllScalarCategories verifies exact signed, unsigned, float, and Boolean capture.
+func TestTREXVisRecordRetainsAllScalarCategories(t *testing.T) {
+	p := &trexDec{
+		DecoderData: decoder.NewDecoderData(decoder.Config{Endian: decoder.LittleEndian}),
+		pFmt:        "%d %d %f %t",
+		u: []int{
+			decoder.SignedFormatSpecifier,
+			decoder.UnsignedFormatSpecifier,
+			decoder.FloatFormatSpecifier,
+			decoder.BooleanFormatSpecifier,
+		},
+		visEnabled: true,
+	}
+	p.B = make([]byte, 16)
+	binary.LittleEndian.PutUint32(p.B[0:], 0xfffffffe)
+	binary.LittleEndian.PutUint32(p.B[4:], 0xfedcba98)
+	binary.LittleEndian.PutUint32(p.B[8:], math.Float32bits(1.25))
+	binary.LittleEndian.PutUint32(p.B[12:], 1)
+
+	output := make([]byte, 256)
+	count := p.unSignedOrSignedOut(output, 32, 4)
+	assert.Equal(t, "-2 4275878552 1.250000 true", string(output[:count]))
+
+	record, available := p.VisRecord()
+	require.True(t, available)
+	require.Equal(t, 4, record.ValueCount)
+	assert.Equal(t, decoder.VisValueSigned, record.Values[0].Kind)
+	assert.Equal(t, int64(-2), record.Values[0].Signed)
+	assert.Equal(t, decoder.VisValueUnsigned, record.Values[1].Kind)
+	assert.Equal(t, uint64(0xfedcba98), record.Values[1].Unsigned)
+	assert.Equal(t, decoder.VisValueFloat, record.Values[2].Kind)
+	assert.Equal(t, 1.25, record.Values[2].Float)
+	assert.Equal(t, decoder.VisValueBool, record.Values[3].Kind)
+	assert.True(t, record.Values[3].Bool)
+	for i := 0; i < record.ValueCount; i++ {
+		assert.Equal(t, 32, record.Values[i].Bits)
+	}
+}
+
+// TestTREXVisRecordMapsAllTwelvePositions verifies the fixed v0...v11 storage boundary.
+func TestTREXVisRecordMapsAllTwelvePositions(t *testing.T) {
+	p := &trexDec{
+		DecoderData: decoder.NewDecoderData(decoder.Config{Endian: decoder.LittleEndian}),
+		pFmt:        "%d %d %d %d %d %d %d %d %d %d %d %d",
+		u:           make([]int, decoder.VisValueCapacity),
+		visEnabled:  true,
+	}
+	for i := range p.u {
+		p.u[i] = decoder.SignedFormatSpecifier
+		p.B = append(p.B, byte(i+1))
+	}
+	output := make([]byte, 256)
+	p.unSignedOrSignedOut(output, 8, decoder.VisValueCapacity)
+
+	record, available := p.VisRecord()
+	require.True(t, available)
+	require.Equal(t, decoder.VisValueCapacity, record.ValueCount)
+	for i := 0; i < decoder.VisValueCapacity; i++ {
+		assert.Equal(t, int64(i+1), record.Values[i].Signed)
+		assert.Equal(t, 8, record.Values[i].Bits)
+	}
+}
+
+// TestTREXVisRecordCapturesTheFirstTwelveValuesOfLargerMessages verifies the addressable MVP boundary.
+func TestTREXVisRecordCapturesTheFirstTwelveValuesOfLargerMessages(t *testing.T) {
+	const valueCount = decoder.VisValueCapacity + 1
+	p := &trexDec{
+		DecoderData: decoder.NewDecoderData(decoder.Config{Endian: decoder.LittleEndian}),
+		pFmt:        strings.TrimSpace(strings.Repeat("%d ", valueCount)),
+		u:           make([]int, valueCount),
+		visEnabled:  true,
+	}
+	for i := range p.u {
+		p.u[i] = decoder.SignedFormatSpecifier
+		p.B = append(p.B, byte(i+1))
+	}
+
+	output := make([]byte, 256)
+	count := p.unSignedOrSignedOut(output, 8, valueCount)
+	assert.Equal(t, "1 2 3 4 5 6 7 8 9 10 11 12 13", string(output[:count]))
+	record, available := p.VisRecord()
+	require.True(t, available)
+	require.Equal(t, decoder.VisValueCapacity, record.ValueCount)
+	for i := 0; i < decoder.VisValueCapacity; i++ {
+		assert.Equal(t, int64(i+1), record.Values[i].Signed)
+	}
+}
+
+// TestTREXVisRecordCapturesFloat64AndPointerLikeValues verifies the remaining 64-bit source categories.
+func TestTREXVisRecordCapturesFloat64AndPointerLikeValues(t *testing.T) {
+	p := &trexDec{
+		DecoderData: decoder.NewDecoderData(decoder.Config{Endian: decoder.LittleEndian}),
+		pFmt:        "%f %x",
+		u: []int{
+			decoder.FloatFormatSpecifier,
+			decoder.PointerFormatSpecifier,
+		},
+		visEnabled: true,
+	}
+	p.B = make([]byte, 16)
+	binary.LittleEndian.PutUint64(p.B[0:], math.Float64bits(-2.5))
+	binary.LittleEndian.PutUint64(p.B[8:], 0xfedcba9876543210)
+	output := make([]byte, 256)
+	p.unSignedOrSignedOut(output, 64, 2)
+
+	record, available := p.VisRecord()
+	require.True(t, available)
+	assert.Equal(t, decoder.VisValueFloat, record.Values[0].Kind)
+	assert.Equal(t, -2.5, record.Values[0].Float)
+	assert.Equal(t, decoder.VisValueUnsigned, record.Values[1].Kind)
+	assert.Equal(t, uint64(0xfedcba9876543210), record.Values[1].Unsigned)
+}
+
+// TestIsSingleVisLine verifies the same escaped-newline boundary used by the normal line composer.
+func TestIsSingleVisLine(t *testing.T) {
+	tests := []struct {
+		name   string
+		format string
+		want   bool
+	}{
+		{name: "actual newline", format: "msg:value\n", want: true},
+		{name: "escaped newline", format: `msg:value\n`, want: true},
+		{name: "actual CRLF", format: "msg:value\r\n", want: true},
+		{name: "escaped CRLF", format: `msg:value\r\n`, want: true},
+		{name: "missing newline", format: "msg:value", want: false},
+		{name: "escaped backslash", format: `msg:value\\n`, want: false},
+		{name: "multiple lines", format: "msg:a\nb\n", want: false},
+		{name: "text after newline", format: "msg:a\nb", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, isSingleVisLine(test.format))
+		})
+	}
 }
 
 // TestNewSelectsPackageFraming verifies the expected behavior.
@@ -499,6 +698,10 @@ func TestTriceFunctionStyleConvertersAndTrice0(t *testing.T) {
 	p.pFmt = "plain"
 	n = p.trice0(b, 0, 0)
 	assert.Equal(t, "plain", string(b[:n]))
+
+	p.pFmt = "cmd:plain"
+	n = p.triceC(b, 0, 0)
+	assert.Equal(t, "cmd:plain\n", string(b[:n]))
 }
 
 // TestTriceWordStyleConvertersRejectMisalignedParamSpace verifies that stale
@@ -520,6 +723,9 @@ func TestTriceWordStyleConvertersRejectMisalignedParamSpace(t *testing.T) {
 		{"trice16F", "TRICE16F", "F", p.trice16F},
 		{"trice32F", "TRICE32F", "F", p.trice32F},
 		{"trice64F", "TRICE64F", "F", p.trice64F},
+		{"trice16C", "TRICE16C", "%04x", p.trice16F},
+		{"trice32C", "TRICE32C", "%08x", p.trice32F},
+		{"trice64C", "TRICE64C", "%016x", p.trice64F},
 	}
 
 	for _, tc := range tests {
@@ -662,6 +868,8 @@ func TestPrintTestTableLine(t *testing.T) {
 // TestSpecialCaseHelpers verifies the expected behavior.
 func TestSpecialCaseHelpers(t *testing.T) {
 	assert.True(t, isSpecialCaseTriceType("trice8_b"))
+	assert.True(t, isSpecialCaseTriceType("trice8_c"))
+	assert.True(t, isSpecialCaseTriceType("trice8c"))
 	assert.False(t, isSpecialCaseTriceType("trice16_2"))
 
 	prefix, itemFmt, addNL := splitChannelFormat("CH:%d\\n")
@@ -738,7 +946,9 @@ func TestSprintTriceErrorPaths(t *testing.T) {
 	p := &trexDec{DecoderData: decoder.NewDecoderData(decoder.Config{Endian: decoder.LittleEndian})}
 	b := make([]byte, 256)
 
-	p.Trice = id.TriceFmt{Type: "BADTYPE", Strg: "%d"}
+	// C identifiers such as BADTYPE are valid aliases. A malformed native type
+	// must reach reconstruction failure rather than the scalar alias fallback.
+	p.Trice = id.TriceFmt{Type: "TRICE_INVALID", Strg: "%d"}
 	p.B = []byte{1}
 	p.ParamSpace = 1
 	n := p.sprintTrice(b)
@@ -832,6 +1042,13 @@ func TestReadCOBSFramingUnknownID(t *testing.T) {
 	n, err := dec.Read(buf)
 	assert.NoError(t, err)
 	assert.Contains(t, string(buf[:n]), "unknown ID")
+	classifier, ok := dec.(decoder.OutputClassifier)
+	require.True(t, ok)
+	spans := classifier.DecodedOutputSpans()
+	require.Len(t, spans, 1)
+	assert.Equal(t, decoder.OutputDiagnostic, spans[0].Kind)
+	assert.Equal(t, 0, spans[0].Start)
+	assert.Equal(t, n, spans[0].End)
 }
 
 // TestReadFramedUnsupportedShortPackets verifies errors for non-X0 packets that are too short.
@@ -964,7 +1181,7 @@ func TestReadNoneFramingConsumesCompactPayload(t *testing.T) {
 	assert.Empty(t, dec.B)
 
 	n, err = dec.Read(buf)
-	assert.NoError(t, err)
+	assert.ErrorIs(t, err, io.EOF)
 	assert.Equal(t, 0, n)
 }
 
@@ -1034,6 +1251,119 @@ func TestReadTypeX0DefaultErrorForFramedData(t *testing.T) {
 	assert.Equal(t, id.TriceID(0), decoder.LastTriceID)
 	assert.Equal(t, 0, decoder.TargetTimestampSize)
 	assert.True(t, decoder.BlankMetadata)
+	assert.Empty(t, decoder.IDStat)
+}
+
+// TestReadStatisticsRequireSuccessfulApplicationDecode proves that a known ID
+// is insufficient for either counter: a failed format/type decode is a tool
+// diagnostic, while following valid records count even with empty display text.
+func TestReadStatisticsRequireSuccessfulApplicationDecode(t *testing.T) {
+	savedTriceStatistics := decoder.TriceStatistics
+	savedIDStat := decoder.IDStat
+	savedTagStatistics := emitter.TagStatistics
+	savedAllStatistics := emitter.AllStatistics
+	savedTags := emitter.Tags
+	savedUserLabel := emitter.UserLabel
+	savedInitialCycle := decoder.InitialCycle
+	savedDisableCycleErrors := DisableCycleErrors
+	t.Cleanup(func() {
+		decoder.TriceStatistics = savedTriceStatistics
+		decoder.IDStat = savedIDStat
+		emitter.TagStatistics = savedTagStatistics
+		emitter.AllStatistics = savedAllStatistics
+		emitter.Tags = savedTags
+		emitter.UserLabel = savedUserLabel
+		decoder.InitialCycle = savedInitialCycle
+		DisableCycleErrors = savedDisableCycleErrors
+	})
+	decoder.TriceStatistics = true
+	decoder.IDStat = make(map[id.TriceID]int)
+	emitter.TagStatistics = true
+	emitter.AllStatistics = false
+	emitter.UserLabel = nil
+	require.NoError(t, emitter.AddUserLabels())
+	decoder.InitialCycle = true
+	DisableCycleErrors = true
+
+	p := &trexDec{
+		DecoderData: decoder.NewDecoderData(decoder.Config{
+			Endian: decoder.LittleEndian,
+			LUT: id.TriceIDLookUp{
+				1: {Type: "TRICE_INVALID", Strg: "wrn:bad=%d"},
+				2: {Type: "TRICE8_1", Strg: "wrn:good=%d"},
+				3: {Type: "TRICE_0", Strg: ""},
+			},
+		}),
+		packageFraming: packageFramingCOBS,
+		cycle:          0xc0,
+	}
+	p.B = []byte{0x01, 0x40, 0xc0, 0x01, 0x2a, 0x02, 0x40, 0xc1, 0x01, 0x2b, 0x03, 0x40, 0xc2, 0x00}
+	buf := make([]byte, 512)
+	n, err := p.Read(buf)
+	require.NoError(t, err)
+	assert.Contains(t, string(buf[:n]), "ConstructFullTriceInfo failed")
+	assert.Empty(t, decoder.IDStat)
+	assert.Zero(t, emitter.TagEvents("wrn"))
+
+	n, err = p.Read(buf)
+	require.NoError(t, err)
+	assert.Equal(t, "wrn:good=43", string(buf[:n]))
+	assert.Equal(t, map[id.TriceID]int{2: 1}, decoder.IDStat)
+	assert.Equal(t, 1, emitter.TagEvents("wrn"))
+
+	n, err = p.Read(buf)
+	require.NoError(t, err)
+	assert.Zero(t, n, "a valid empty format contributes no display text")
+	assert.Equal(t, map[id.TriceID]int{2: 1, 3: 1}, decoder.IDStat)
+	assert.Equal(t, 1, emitter.TagEvents("untagged"), "an empty but valid event still counts")
+}
+
+// TestTypeX0TagStatisticsExcludeDiagnostics verifies that a formatted selector-0
+// record has an application tag count but no ID count, while the same bytes in
+// error mode produce only a diagnostic and cannot increment either total.
+func TestTypeX0TagStatisticsExcludeDiagnostics(t *testing.T) {
+	savedTypeX0 := decoder.TypeX0
+	savedIDStat := decoder.IDStat
+	savedTriceStatistics := decoder.TriceStatistics
+	savedTagStatistics := emitter.TagStatistics
+	savedAllStatistics := emitter.AllStatistics
+	savedTags := emitter.Tags
+	savedUserLabel := emitter.UserLabel
+	t.Cleanup(func() {
+		decoder.TypeX0 = savedTypeX0
+		decoder.IDStat = savedIDStat
+		decoder.TriceStatistics = savedTriceStatistics
+		emitter.TagStatistics = savedTagStatistics
+		emitter.AllStatistics = savedAllStatistics
+		emitter.Tags = savedTags
+		emitter.UserLabel = savedUserLabel
+	})
+	decoder.IDStat = make(map[id.TriceID]int)
+	decoder.TriceStatistics = true
+	emitter.TagStatistics = true
+	emitter.AllStatistics = false
+	emitter.UserLabel = nil
+	require.NoError(t, emitter.AddUserLabels())
+
+	p := &trexDec{
+		DecoderData:    decoder.NewDecoderData(decoder.Config{Endian: decoder.LittleEndian}),
+		packageFraming: packageFramingCOBS,
+	}
+	buf := make([]byte, 128)
+	decoder.TypeX0 = "counted:msg:%s"
+	p.B = []byte{0x02, 0x00, 'O', 'K'}
+	n, err := p.Read(buf)
+	require.NoError(t, err)
+	assert.Equal(t, "msg:OK", string(buf[:n]))
+	assert.Equal(t, 1, emitter.TagEvents("msg"))
+	assert.Empty(t, decoder.IDStat, "selector-0 has no Trice ID")
+
+	decoder.TypeX0 = "error"
+	p.B = []byte{0x02, 0x00, 'O', 'K'}
+	n, err = p.Read(buf)
+	require.NoError(t, err)
+	assert.Contains(t, string(buf[:n]), "typeX0 packet ignored")
+	assert.Equal(t, 1, emitter.TagEvents("msg"))
 	assert.Empty(t, decoder.IDStat)
 }
 
@@ -1150,7 +1480,15 @@ func TestReadCycleErrorMessage(t *testing.T) {
 	buf := make([]byte, 1024)
 	n, err := dec.Read(buf)
 	assert.NoError(t, err)
-	assert.Contains(t, string(buf[:n]), "CYCLE_ERROR")
+	output := string(buf[:n])
+	assert.Contains(t, output, "CYCLE_ERROR")
+	spans := dec.DecodedOutputSpans()
+	require.Len(t, spans, 2)
+	assert.Equal(t, decoder.OutputDiagnostic, spans[0].Kind)
+	assert.Contains(t, output[spans[0].Start:spans[0].End], "CYCLE_ERROR")
+	assert.Equal(t, decoder.OutputApplication, spans[1].Kind)
+	assert.Empty(t, spans[1].Tag)
+	assert.Equal(t, "v=42", output[spans[1].Start:spans[1].End])
 }
 
 // TestReadFramedDiscardTrailingEncryptedZeroes verifies the expected behavior.
@@ -1276,7 +1614,8 @@ func TestReadNoneFramingTooShortForHeader(t *testing.T) {
 	assert.Equal(t, 1, len(dec.B))
 }
 
-// TestReadNoneFramingResyncWhenTriceSizeExceedsPackage verifies the expected behavior.
+// TestReadNoneFramingResyncWhenTriceSizeExceedsPackage preserves byte-wise
+// recovery when a one-byte scalar claims an impossible 127-byte payload.
 func TestReadNoneFramingResyncWhenTriceSizeExceedsPackage(t *testing.T) {
 	oldFraming := decoder.PackageFraming
 	oldVerbose := decoder.Verbose
@@ -1303,8 +1642,7 @@ func TestReadNoneFramingResyncWhenTriceSizeExceedsPackage(t *testing.T) {
 	n, err := dec.Read(buf)
 	assert.NoError(t, err)
 	assert.Equal(t, 0, n)
-	// none-mode resync drops first byte from the preserved buffer.
-	assert.Equal(t, 3, len(dec.B))
+	assert.Equal(t, []byte{0x40, 0xff, 0x7f}, dec.B, "corruption must not be mistaken for an incomplete valid record")
 }
 
 // TestReadFramedPackageTooSmallVerboseError verifies the framed-package error

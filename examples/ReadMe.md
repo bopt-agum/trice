@@ -1,1 +1,1 @@
-# [../docs/TriceUserManual.md#example-projects-without-and-with-trice-instrumentation](../docs/TriceUserManual.md#example-projects-without-and-with-trice-instrumentation)
+- [Example projects: selection, setup, and instrumentation](../docs/rm/examples.md)

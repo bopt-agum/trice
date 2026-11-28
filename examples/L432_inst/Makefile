@@ -70,25 +70,9 @@ Drivers/STM32L4xx_HAL_Driver/Src/stm32l4xx_hal_i2c_ex.c
 # Core/Src/sysmem.c 
 # Core/Src/syscalls.c
 
-# trice lib
-C_SOURCES += \
-../../src/cobsDecode.c \
-../../src/cobsEncode.c \
-../../src/SEGGER_RTT.c \
-../../src/tcobsv1Decode.c \
-../../src/tcobsv1Encode.c \
-../../src/trice.c \
-../../src/trice8.c \
-../../src/trice16.c \
-../../src/trice32.c \
-../../src/trice64.c \
-../../src/triceUart.c \
-../../src/triceAuxiliary.c \
-../../src/triceDoubleBuffer.c \
-../../src/triceRingBuffer.c \
-../../src/triceStackBuffer.c \
-../../src/triceStaticBuffer.c \
-../../src/xtea.c 
+# Compile the complete Trice library; project headers keep their precedence.
+# Details: ../../docs/rm/memory_usage.md
+C_SOURCES += $(wildcard ../../src/*.c)
 
 # examples
 C_SOURCES += \
@@ -128,6 +112,7 @@ AS_INCLUDES =  \
 # C includes
 C_INCLUDES =  \
 -ICore/Inc \
+$(if $(TRICE_BIND_INCLUDE_DIR),-I"$(TRICE_BIND_INCLUDE_DIR)") \
 -IDrivers/STM32L4xx_HAL_Driver/Inc \
 -IDrivers/STM32L4xx_HAL_Driver/Inc/Legacy \
 -IMiddlewares/Third_Party/FreeRTOS/Source/include \
@@ -137,11 +122,12 @@ C_INCLUDES =  \
 -IDrivers/CMSIS/Include
 
 C_INCLUDES += \
--I../../src
+-I../../src \
+-I../../src/default_conf
 
 include flags.mak
 
-.PHONY: all gcc clean log version
+.PHONY: all gcc clang clean log version
 
 all: gcc # gcc clang
 

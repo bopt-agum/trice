@@ -5,12 +5,17 @@
 //! \file triceDoubleBuffer.c
 //! \brief trice Double Buffer implementation.
 
-
-#include "cobs.h"
-#include "tcobs.h"
 #include "trice.h"
+#include "triceLogInternal.h"
 
 #if TRICE_BUFFER == TRICE_DOUBLE_BUFFER && TRICE_BACKEND_ACTIVE
+
+// Deferred transfer needs only its configured encoder header.
+#if TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_COBS
+#include "cobs.h"
+#elif TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_TCOBS
+#include "tcobs.h"
+#endif
 
 uint32_t* triceSingleBufferStartWritePosition = (uint32_t*)0;
 
@@ -90,6 +95,67 @@ static uint32_t* triceBufferSwap(void) {
 unsigned TriceHalfBufferDepthMax = 0;
 #endif
 
+#if TRICE_LOCAL_LOG == 1
+
+// triceLogReadPosition and triceLogReadBytes are owned exclusively by the one
+// local logging consumer. Producers continue writing into the opposite half.
+static uint8_t* triceLogReadPosition = 0;
+static size_t triceLogReadBytes = 0u;
+
+int triceLogBufferPeek(const uint8_t** record, size_t* available) {
+	if (record == 0 || available == 0) {
+		return TRICE_LOG_ERR_BUFFER;
+	}
+	if (triceLogReadBytes == 0u) {
+		size_t writtenWords;
+		uint32_t* completed = 0;
+		TRICE_ENTER_CRITICAL_SECTION
+		writtenWords = (size_t)(TriceBufferWritePosition - TriceBufferWritePositionStart);
+		if (writtenWords != 0u) {
+			completed = triceBufferSwap();
+		}
+		TRICE_LEAVE_CRITICAL_SECTION
+		if (writtenWords == 0u) {
+			*record = 0;
+			*available = 0u;
+			return 0;
+		}
+		triceLogReadPosition = (uint8_t*)completed;
+		triceLogReadBytes = writtenWords << 2;
+#if TRICE_DIAGNOSTICS == 1
+		unsigned depth = (unsigned)(triceLogReadBytes + TRICE_DATA_OFFSET);
+		TriceHalfBufferDepthMax = depth < TriceHalfBufferDepthMax ? TriceHalfBufferDepthMax : depth;
+#endif
+	}
+	*record = triceLogReadPosition;
+	*available = triceLogReadBytes;
+	return 1;
+}
+
+int triceLogBufferRelease(size_t storageBytes) {
+	if (storageBytes == 0u || (storageBytes & 3u) != 0u || storageBytes > triceLogReadBytes) {
+		return TRICE_LOG_ERR_BUFFER;
+	}
+	triceLogReadPosition += storageBytes;
+	triceLogReadBytes -= storageBytes;
+	if (triceLogReadBytes == 0u) {
+		triceLogReadPosition = 0;
+	}
+	return 0;
+}
+
+void triceLogBufferDiscardAll(void) {
+	triceLogReadPosition = 0;
+	triceLogReadBytes = 0u;
+	TRICE_ENTER_CRITICAL_SECTION
+	// The active producer half can be reset safely only inside the configured
+	// critical section. The already swapped read half is discarded above.
+	TriceBufferWritePosition = TriceBufferWritePositionStart;
+	TRICE_LEAVE_CRITICAL_SECTION
+}
+
+#endif // TRICE_LOCAL_LOG == 1
+
 //! TriceTransfer, if possible, swaps the double buffer and initiates a write.
 //! It is the responsibility of the app to call this function once every 10-100 milliseconds.
 void TriceTransfer(void) {
@@ -125,7 +191,7 @@ void TriceTransfer(void) {
 //! \li after:     ^- pStart    (is input buf or input buf + 2)
 //! \li after:     <- pLen ->   (maybe 1-3 bytes shorter)
 static int TriceNext(uint8_t** buf, size_t* pSize, const uint8_t** pStart, size_t* pLen) {
-	uint16_t const * pTID = (uint16_t*)*buf;  // lint !e826, get TID address
+	uint16_t const* pTID = (uint16_t*)*buf;  // lint !e826, get TID address
 	unsigned const TID = TRICE_TTOHS(*pTID); // type and id
 	int const triceID = (int)(0x3FFF & TID);
 	int const triceType = (int)(TID >> 14);
@@ -197,7 +263,7 @@ static void TriceOut(uint32_t* tb, size_t tLen) {
 	uint8_t* nxt = dat;                     // This is the start of next 32-bit aligned Trices.
 	size_t encLen = 0;
 #if (TRICE_DEFERRED_TRANSFER_MODE == TRICE_MULTI_PACK_MODE) && ((TRICE_PROTECT == 1) || (TRICE_DIAGNOSTICS == 1))
-	uint8_t const * dst; // This value dst must not get > nxt to avoid overwrites.
+	uint8_t const* dst; // This value dst must not get > nxt to avoid overwrites.
 #endif
 	int triceID = 0; // This assignment is only needed to silence compiler complains about being uninitialized.
 #if TRICE_DIAGNOSTICS == 1
@@ -239,7 +305,7 @@ static void TriceOut(uint32_t* tb, size_t tLen) {
 		memset(crypt + triceNettoLen, 0, len8 - triceNettoLen); // Clear padding space.
 		XTEAEncrypt((uint32_t*)crypt, len8 >> 2);
 		size_t len = (size_t)TCOBSEncode(dst, crypt, len8); // encLen is re-used here
-		dst[len++] = 0; // Add zero as package delimiter.
+		dst[len++] = 0;                                     // Add zero as package delimiter.
 		encLen += len;
 #elif (TRICE_DEFERRED_XTEA_ENCRYPT == 1) && (TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_COBS)
 		//! When XTEA enabled, (XTEA can encrypt only multiple of 8 length packages.) we need to copy th data first, because the 4 bytes
@@ -249,7 +315,7 @@ static void TriceOut(uint32_t* tb, size_t tLen) {
 		memset((crypt) + triceNettoLen, 0, len8 - triceNettoLen); // Clear padding space.
 		XTEAEncrypt((uint32_t*)crypt, len8 >> 2);
 		size_t len = (size_t)COBSEncode(dst, crypt, len8); // encLen is re-used here
-		dst[len++] = 0; // Add zero as package delimiter.
+		dst[len++] = 0;                                    // Add zero as package delimiter.
 		encLen += len;
 #elif (TRICE_DEFERRED_XTEA_ENCRYPT == 1) && (TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_NONE)
 #if TRICE_CONFIG_WARNINGS == 1
@@ -294,13 +360,13 @@ static void TriceOut(uint32_t* tb, size_t tLen) {
 		TRICE_ENTER_CRITICAL_SECTION
 		TriceNonBlockingDeferredWrite8(triceID, dst, len); // Write each message separately to allow ID routing. See https://github.com/rokath/trice/issues/543.
 		TRICE_LEAVE_CRITICAL_SECTION
-#endif // TRICE_DEFERRED_TRANSFER_MODE == TRICE_SINGLE_PACK_MODE
-       //
-       // TRICE_SINGLE_PACK_MODE
-       //////////////////////////////////////////////////////////////////////////////
+#endif  // TRICE_DEFERRED_TRANSFER_MODE == TRICE_SINGLE_PACK_MODE
+		//
+		// TRICE_SINGLE_PACK_MODE
+		//////////////////////////////////////////////////////////////////////////////
 
 #if (TRICE_PROTECT == 1) || (TRICE_DIAGNOSTICS == 1)
-		dst = enc + encLen;                           // When several Trices in the double buffer, with each encoding the new dst could drift a bit closer towards triceNettoStart.
+		dst = enc + encLen;                                        // When several Trices in the double buffer, with each encoding the new dst could drift a bit closer towards triceNettoStart.
 		int const triceDataOffsetSpaceRemained = (int)(nxt - dst); // The beginning of unprocessed data MINUS next dst must not be negative.
 #endif
 #if (TRICE_PROTECT == 1)
@@ -358,7 +424,7 @@ static void TriceOut(uint32_t* tb, size_t tLen) {
 	// Mostly eLen < encLen, but it could be eLen = encLen + 1 + (encLen>>5) in TCOBS worst case.
 	// dat - enc = TRICE_DATA_OFFSET
 	// if eLen > encLen, then TriceDataOffsetDepth = eLen - encLen
-	/*int*/ triceDataOffsetDepth =(int)(eLen - encLen); // usually negative
+	/*int*/ triceDataOffsetDepth = (int)(eLen - encLen); // usually negative
 	TriceDataOffsetDepthMax = triceDataOffsetDepth < TriceDataOffsetDepthMax ? TriceDataOffsetDepthMax : triceDataOffsetDepth;
 #endif
 	encLen = eLen;
@@ -371,9 +437,9 @@ static void TriceOut(uint32_t* tb, size_t tLen) {
 	TriceNonBlockingDeferredWrite8(triceID, enc, encLen); // lint !e771 Info 771: Symbol 'triceID' conceivably not initialized. Comment: tLen is always > 0.
 	TRICE_LEAVE_CRITICAL_SECTION
 #endif // TRICE_DEFERRED_TRANSFER_MODE == TRICE_MULTI_PACK_MODE
-       //
-       // TRICE_MULTI_PACK_MODE
-       //////////////////////////////////////////////////////////////////////////////
+//
+// TRICE_MULTI_PACK_MODE
+//////////////////////////////////////////////////////////////////////////////
 }
 
 #endif // #if TRICE_BUFFER == TRICE_DOUBLE_BUFFER && TRICE_BACKEND_ACTIVE

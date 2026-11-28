@@ -5,26 +5,36 @@
 //! \file trice.c
 //! \brief trice implementation.
 
-
+// Keep function-backed bind dispatch available when this implementation file
+// is textually included before user sources, as done by the CGO target tests.
+// The corresponding ABI definitions below use parenthesized declarators so
+// their public function-like macro names are not expanded.
 #include "trice.h"
+
+#if TRICE_BACKEND_ACTIVE
+
+// Only configured encoders are referenced, even without LTO or section removal.
+#if TRICE_COBS_ENCODE_SUPPORT == 1
 #include "cobs.h"
+#endif
+#if TRICE_TCOBS_ENCODE_SUPPORT == 1
 #include "tcobs.h"
+#endif
 
 #if ((TRICE_DIRECT_XTEA_ENCRYPT == 1) || (TRICE_DEFERRED_XTEA_ENCRYPT == 1))
 #include "xtea.h"
 #endif
 
-#if TRICE_BACKEND_ACTIVE
-
 // check configuration:
 
 #if defined(SEGGER_RTT) || (USE_SEGGER_RTT_LOCK_UNLOCK_MACROS == 1)
 
-// triceDefaultConfig.h defines 5 recommended SEGGER_RTT values (with prefix TRICE_), the user can change in its triceConfig.h.
-// Because SEGGER_RTT_Conf.h is used separately in the SEGGER code, which we do not touch,
-// we need to make sure, that these values are equal for the Trice code and the SEGGER code.
-// Make sure for example, a (inside triceConfig.h) defined TRICE_BUFFER_SIZE_UP is equal to BUFFER_SIZE_UP in "SEGGER_RTT.h".
-// If user defines its own value, this must be reflected in "SEGGER_RTT_Conf.h" to avoid misbehave.
+// triceDefaultConfig.h reads the selected SEGGER_RTT_Conf.h through SEGGER_RTT.h
+// and normally gives Trice the same channel counts and buffer sizes. The SEGGER
+// source files are compiled separately with that configuration, so an explicit
+// TRICE_* setting in triceConfig.h must agree with SEGGER's value. For example,
+// BUFFER_SIZE_DOWN=32 automatically makes TRICE_BUFFER_SIZE_DOWN=32; explicitly
+// setting TRICE_BUFFER_SIZE_DOWN=16 instead is an error caught here at build time.
 
 #include "SEGGER_RTT.h" // get the value used in SEGGER_RTT_Conf.h
 
@@ -178,16 +188,68 @@
 #error configuration: direct-only mode needs TRICE_DIRECT_OUTPUT == 1
 #endif
 
-#if (TRICE_DEFERRED_OUTPUT == 1) && (TRICE_DEFERRED_UARTA == 0) && (TRICE_DEFERRED_UARTB == 0) && (TRICE_DEFERRED_AUXILIARY8 == 0) && (TRICE_DEFERRED_AUXILIARY32 == 0)
-#error configuration: TRICE_DEFERRED_OUTPUT == 1 needs TRICE_DFERRED_UARTx or TRICE_DEFERRED_AUXILIARYx
+#if (TRICE_DEFERRED_OUTPUT == 1) && (TRICE_LOCAL_LOG == 0) && (TRICE_DEFERRED_UARTA == 0) && (TRICE_DEFERRED_UARTB == 0) && (TRICE_DEFERRED_AUXILIARY8 == 0) && (TRICE_DEFERRED_AUXILIARY32 == 0) && (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE == 0)
+#error configuration: TRICE_DEFERRED_OUTPUT == 1 needs a deferred UART, auxiliary, or RTT output
+#endif
+
+#if (TRICE_LOCAL_LOG == 1) && (TRICE_DEFERRED_OUTPUT == 0)
+#error configuration: TRICE_LOCAL_LOG == 1 needs TRICE_DEFERRED_OUTPUT == 1
+#endif
+
+#if (TRICE_LOCAL_LOG == 1) && !((TRICE_BUFFER == TRICE_RING_BUFFER) || (TRICE_BUFFER == TRICE_DOUBLE_BUFFER))
+#error configuration: TRICE_LOCAL_LOG == 1 needs TRICE_RING_BUFFER or TRICE_DOUBLE_BUFFER
+#endif
+
+#if (TRICE_LOCAL_LOG == 1) && ((TRICE_DEFERRED_UARTA == 1) || (TRICE_DEFERRED_UARTB == 1) || (TRICE_DEFERRED_AUXILIARY8 == 1) || (TRICE_DEFERRED_AUXILIARY32 == 1) || (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE == 1))
+#error configuration: TRICE_LOCAL_LOG and binary deferred output channels are alternative consumers
 #endif
 
 #if (TRICE_DEFERRED_UARTA == 1) && !defined(TRICE_UARTA)
 #error configuration: deferred TRICE_DEFERRED_UARTA == 1 needs a defined TRICE_UARTA.
 #endif
 
-#if (TRICE_DEFERRED_UARTB == 1) && !defined(TRICE_UARTA)
+#if (TRICE_DEFERRED_UARTB == 1) && !defined(TRICE_UARTB)
 #error configuration: deferred TRICE_DEFERRED_UARTB == 1 needs a defined TRICE_UARTB.
+#endif
+
+#if TRICE_DEFERRED_UARTA == 1
+#if ((TRICE_UARTA_MIN_ID == 0) != (TRICE_UARTA_MAX_ID == 0))
+#error configuration: TRICE_UARTA_MIN_ID and TRICE_UARTA_MAX_ID must both be 0 or both be set
+#elif (TRICE_UARTA_MIN_ID < 0) || (TRICE_UARTA_MAX_ID > 16383) || (TRICE_UARTA_MIN_ID > TRICE_UARTA_MAX_ID)
+#error configuration: TRICE_UARTA_MIN_ID and TRICE_UARTA_MAX_ID must satisfy 1 <= MIN_ID <= MAX_ID <= 16383, or both be 0
+#endif
+#endif
+
+#if TRICE_DEFERRED_UARTB == 1
+#if ((TRICE_UARTB_MIN_ID == 0) != (TRICE_UARTB_MAX_ID == 0))
+#error configuration: TRICE_UARTB_MIN_ID and TRICE_UARTB_MAX_ID must both be 0 or both be set
+#elif (TRICE_UARTB_MIN_ID < 0) || (TRICE_UARTB_MAX_ID > 16383) || (TRICE_UARTB_MIN_ID > TRICE_UARTB_MAX_ID)
+#error configuration: TRICE_UARTB_MIN_ID and TRICE_UARTB_MAX_ID must satisfy 1 <= MIN_ID <= MAX_ID <= 16383, or both be 0
+#endif
+#endif
+
+#if TRICE_DEFERRED_AUXILIARY8 == 1
+#if ((TRICE_DEFERRED_AUXILIARY8_MIN_ID == 0) != (TRICE_DEFERRED_AUXILIARY8_MAX_ID == 0))
+#error configuration: TRICE_DEFERRED_AUXILIARY8_MIN_ID and TRICE_DEFERRED_AUXILIARY8_MAX_ID must both be 0 or both be set
+#elif (TRICE_DEFERRED_AUXILIARY8_MIN_ID < 0) || (TRICE_DEFERRED_AUXILIARY8_MAX_ID > 16383) || (TRICE_DEFERRED_AUXILIARY8_MIN_ID > TRICE_DEFERRED_AUXILIARY8_MAX_ID)
+#error configuration: TRICE_DEFERRED_AUXILIARY8_MIN_ID and TRICE_DEFERRED_AUXILIARY8_MAX_ID must satisfy 1 <= MIN_ID <= MAX_ID <= 16383, or both be 0
+#endif
+#endif
+
+#if TRICE_DEFERRED_AUXILIARY32 == 1
+#if ((TRICE_DEFERRED_AUXILIARY32_MIN_ID == 0) != (TRICE_DEFERRED_AUXILIARY32_MAX_ID == 0))
+#error configuration: TRICE_DEFERRED_AUXILIARY32_MIN_ID and TRICE_DEFERRED_AUXILIARY32_MAX_ID must both be 0 or both be set
+#elif (TRICE_DEFERRED_AUXILIARY32_MIN_ID < 0) || (TRICE_DEFERRED_AUXILIARY32_MAX_ID > 16383) || (TRICE_DEFERRED_AUXILIARY32_MIN_ID > TRICE_DEFERRED_AUXILIARY32_MAX_ID)
+#error configuration: TRICE_DEFERRED_AUXILIARY32_MIN_ID and TRICE_DEFERRED_AUXILIARY32_MAX_ID must satisfy 1 <= MIN_ID <= MAX_ID <= 16383, or both be 0
+#endif
+#endif
+
+#if TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE == 1
+#if ((TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID == 0) != (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID == 0))
+#error configuration: TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID and TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID must both be 0 or both be set
+#elif (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID < 0) || (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID > 16383) || (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID > TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID)
+#error configuration: TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID and TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID must satisfy 1 <= MIN_ID <= MAX_ID <= 16383, or both be 0
+#endif
 #endif
 
 #if TRICE_DATA_OFFSET & 3
@@ -358,12 +420,25 @@ static size_t triceIDAndLen(uint32_t* pBuf, uint8_t** ppStart, int* triceID) {
 //! It fills dst with the next trice data, which are encoded and framed or not, according the selected switches.
 //! The areas of dst and buf are allowed to overlap.
 //! \param encrypt, when 0, then without encryption, when 1, then with XTEA encryption.
-//! \param framing selects if and which framing is used.
+//! \param framing selects NONE or an encoder enabled by TRICE_*COBS_ENCODE_SUPPORT.
 //! \param dst is the destination. It must be 32-bit aligned.
 //! \param buf is the source. This can be not 32-bit aligned.
 //! \param len is the source len.
-//! \retval is the encoded len with 0-delimiter byte.
+//! \retval is the encoded len with 0-delimiter byte (no delimiter for NONE).
+//! Returns 0 for unavailable or unknown framing. Unavailable framing leaves dst untouched.
 size_t TriceEncode(unsigned encrypt, unsigned framing, uint8_t* dst, const uint8_t* buf, size_t len) {
+
+// Reject absent encoders before encryption or diagnostics can change buffers/state.
+#if TRICE_COBS_ENCODE_SUPPORT == 0
+	if (framing == TRICE_FRAMING_COBS) {
+		return 0;
+	}
+#endif
+#if TRICE_TCOBS_ENCODE_SUPPORT == 0
+	if (framing == TRICE_FRAMING_TCOBS) {
+		return 0;
+	}
+#endif
 
 #if TRICE_DIAGNOSTICS == 1
 	int distance = (int)(buf - dst);
@@ -413,21 +488,25 @@ size_t TriceEncode(unsigned encrypt, unsigned framing, uint8_t* dst, const uint8
 		len = len8;
 		XTEAEncrypt(loc, len8 >> 2);
 
-#endif // #else // #if (TRICE_BUFFER == TRICE_DOUBLE_BUFFER) && (TRICE_DEFERRED_TRANSFER_MODE == TRICE_MULTI_PACK_MODE)
-       // When we arrive here, the encrypted are starting at dat
+#endif  // #else // #if (TRICE_BUFFER == TRICE_DOUBLE_BUFFER) && (TRICE_DEFERRED_TRANSFER_MODE == TRICE_MULTI_PACK_MODE)
+		// When we arrive here, the encrypted are starting at dat
 
 #endif // #if (TRICE_DIRECT_XTEA_ENCRYPT == 1) || (TRICE_DEFERRED_XTEA_ENCRYPT == 1)
 	}
 
 	switch (framing) {
+#if TRICE_TCOBS_ENCODE_SUPPORT == 1
 	case TRICE_FRAMING_TCOBS:
 		encLen = (size_t)TCOBSEncode(dst, dat, len);
 		dst[encLen++] = 0; // Add zero as package delimiter.
 		return encLen;
+#endif
+#if TRICE_COBS_ENCODE_SUPPORT == 1
 	case TRICE_FRAMING_COBS:
 		encLen = /* (size_t) */ COBSEncode(dst, dat, len);
 		dst[encLen++] = 0; // Add zero as package delimiter.
 		return encLen;
+#endif
 	case TRICE_FRAMING_NONE:
 		memmove(dst, dat, len);
 		encLen = len;
@@ -461,8 +540,9 @@ static void triceSeggerRTTDiagnostics(void) {
 
 #endif // #if (TRICE_DIAGNOSTICS ==1) && defined(SEGGER_RTT)
 
-#define TRICE_DIRECT32 ((TRICE_DIRECT_SEGGER_RTT_32BIT_WRITE == 1) || (TRICE_DIRECT_AUXILIARY32 == 1))
-#define TRICE_DIRECT8 ((TRICE_DIRECT_SEGGER_RTT_8BIT_WRITE == 1) || (TRICE_DIRECT_AUXILIARY8 == 1))
+// Retained channel settings do not activate helpers for a disabled direct output.
+#define TRICE_DIRECT32 ((TRICE_DIRECT_OUTPUT == 1) && ((TRICE_DIRECT_SEGGER_RTT_32BIT_WRITE == 1) || (TRICE_DIRECT_AUXILIARY32 == 1)))
+#define TRICE_DIRECT8 ((TRICE_DIRECT_OUTPUT == 1) && ((TRICE_DIRECT_SEGGER_RTT_8BIT_WRITE == 1) || (TRICE_DIRECT_AUXILIARY8 == 1)))
 
 #if TRICE_DIRECT32 && TRICE_DIRECT8
 #error configuration
@@ -622,9 +702,9 @@ static void TriceDirectWrite32(const uint32_t* buf, unsigned count) {
 
 #endif // #if TRICE_DIRECT32
 
-#if TRICE_DIRECT8
+#if TRICE_DIRECT8 || (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE == 1)
 
-#if (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_COBS) || (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_TCOBS)
+#if TRICE_DIRECT8 && ((TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_COBS) || (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_TCOBS))
 
 //! directXEncode transforms buf to enc and adds a 0-delimiter and padding zeroes to the next uint32 boundary.
 //! directXEncode frames buf with len to enc, adds a 0-delimiter and returns the resulting length.
@@ -643,11 +723,11 @@ static size_t directXEncode8(void* enc, const void* buf, unsigned len) {
 #endif
 
 	size_t len4 = (lenX + 1 + 3) & ~3;
-	memset(enc + lenX, 0, len4 - lenX);
+	memset(((uint8_t*)enc) + lenX, 0, len4 - lenX);
 	return lenX + 1;
 }
 
-#endif // #if (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_COBS) ||  (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_TCOBS)
+#endif // #if TRICE_DIRECT8 && ((TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_COBS) || (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_TCOBS))
 
 #if (TRICE_DIRECT_SEGGER_RTT_8BIT_WRITE == 1) || (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE == 1)
 
@@ -665,7 +745,15 @@ static void TriceWriteDeviceRtt0(const uint8_t* enc, size_t encLen) {
 	if (encLen <= space) {
 		SEGGER_RTT_WriteNoLock(0, enc, encLen);
 	} else {
+#if TRICE_DIAGNOSTICS == 1
+// This helper serves either direct or deferred RTT; diagnostics must not
+// introduce a reference to the other output's (possibly absent) counter.
+#if TRICE_DIRECT_SEGGER_RTT_8BIT_WRITE == 1
 		TriceDirectOverflowCount++;
+#else
+		TriceDeferredOverflowCount++;
+#endif
+#endif
 	}
 #else  // #if TRICE_PROTECT == 1
 	SEGGER_RTT_WriteNoLock(0, enc, encLen);
@@ -679,6 +767,8 @@ static void TriceWriteDeviceRtt0(const uint8_t* enc, size_t encLen) {
 }
 
 #endif // #if (TRICE_DIRECT_SEGGER_RTT_8BIT_WRITE == 1) || (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE == 1)
+
+#if TRICE_DIRECT8
 
 //! \brief Send encoded bytes via the configured direct write backend.
 //! \param enc Pointer to encoded bytes.
@@ -694,6 +784,8 @@ static void TriceDirectWrite8(const uint8_t* enc, size_t encLen) {
 }
 
 #endif // #if TRICE_DIRECT8
+
+#endif // #if TRICE_DIRECT8 || (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE == 1)
 
 #if TRICE_DIRECT_OUTPUT == 1
 
@@ -723,7 +815,7 @@ void TriceNonBlockingDirectWrite(uint32_t* triceStart, unsigned wordCount) {
 
 #if TRICE_DIRECT32_ONLY // Space at triceStart + wordCount is usable and we can destroy the data.
 
-#if (TRICE_DIRECT_XTEA_ENCRYPT == 1)    // in-place encryption
+#if (TRICE_DIRECT_XTEA_ENCRYPT == 1) // in-place encryption
 	// The direct XTEA path pads and encrypts the payload in place, so triceStart
 	// must remain writable even if some non-encrypted branches only read from it.
 	triceStart[wordCount++] = 0;        // clear padding space
@@ -733,10 +825,10 @@ void TriceNonBlockingDirectWrite(uint32_t* triceStart, unsigned wordCount) {
 
 #if (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_NONE)
 	const uint32_t* enc = triceStart;
-	unsigned count = wordCount;
+	size_t count = wordCount;
 #else
 	static uint32_t enc[TRICE_BUFFER_SIZE >> 2]; // If not static this is stack buffer and could save/waste RAM depending on users system.
-	unsigned count = directXEncode32(enc, triceStart, wordCount);
+	size_t count = directXEncode32(enc, triceStart, wordCount);
 #endif
 
 	TriceDirectWrite32(enc, count);
@@ -754,11 +846,11 @@ void TriceNonBlockingDirectWrite(uint32_t* triceStart, unsigned wordCount) {
 
 #if (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_NONE)
 	uint8_t* enc = (uint8_t*)triceStart;
-	unsigned len = wordCount << 2; // Up to 3 trailing zeroes are here.
+	size_t len = wordCount << 2; // Up to 3 trailing zeroes are here.
 #else
-	static uint8_t enc[TRICE_BUFFER_SIZE];                          // If not static this is stack buffer and could save/waste RAM depending on users system.
-	unsigned len = directXEncode8(enc, triceStart, wordCount << 2); // Up to 3 trailing zeroes are packed as well here.
-	                                                                // We do not know the padding count without interpreting the Trice.
+	static uint8_t enc[TRICE_BUFFER_SIZE];                        // If not static this is stack buffer and could save/waste RAM depending on users system.
+	size_t len = directXEncode8(enc, triceStart, wordCount << 2); // Up to 3 trailing zeroes are packed as well here.
+	                                                              // We do not know the padding count without interpreting the Trice.
 #endif
 
 	TriceDirectWrite8(enc, len);
@@ -778,7 +870,7 @@ void TriceNonBlockingDirectWrite(uint32_t* triceStart, unsigned wordCount) {
 	wordCount &= ~1;                         // only multiple of 8 can be encrypted
 	XTEAEncrypt(dat, wordCount);             // in-buffer encryption (in direct-only mode is usable space bedind the Trice message.)
 #else
-	uint32_t const * dat = triceStart;
+	uint32_t const* dat = triceStart;
 #endif
 
 #if (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_NONE)
@@ -828,12 +920,20 @@ void TriceNonBlockingDirectWrite(uint32_t* triceStart, unsigned wordCount) {
 // TriceNonBlockingDeferredWrite8 routes trice data to output channels.
 void TriceNonBlockingDeferredWrite8(int triceID, const uint8_t* enc, size_t encLen) {
 
+#if TRICE_LOCAL_LOG == 1
+	// Local text logging consumes raw records before binary framing and therefore
+	// intentionally configures no deferred binary destination.
+	TRICE_UNUSED(triceID)
+	TRICE_UNUSED(enc)
+	TRICE_UNUSED(encLen)
+#endif
+
 #if TRICE_DEFERRED_UARTA == 1
-#if (TRICE_UARTA_MIN_ID != 0) || (TRICE_UARTA_MAX_ID != 0)
+#if (TRICE_UARTA_MIN_ID != 0) && (TRICE_UARTA_MAX_ID != 0)
 #if TRICE_DEFERRED_TRANSFER_MODE == TRICE_MULTI_PACK_MODE
 #error configuration: TRICE_MULTI_PACK_MODE cannot support ID routing, consider TRICE_SINGLE_PACK_MODE
 #endif
-	if ((TRICE_UARTA_MIN_ID < triceID) && (triceID < TRICE_UARTA_MAX_ID))
+	if ((TRICE_UARTA_MIN_ID <= triceID) && (triceID <= TRICE_UARTA_MAX_ID))
 #else
 	TRICE_UNUSED(triceID)
 #endif
@@ -847,7 +947,7 @@ void TriceNonBlockingDeferredWrite8(int triceID, const uint8_t* enc, size_t encL
 #if TRICE_DEFERRED_TRANSFER_MODE == TRICE_MULTI_PACK_MODE
 #error configuration: TRICE_MULTI_PACK_MODE cannot support ID routing, consider TRICE_SINGLE_PACK_MODE
 #endif
-	if ((TRICE_UARTB_MIN_ID < triceID) && (triceID < TRICE_UARTB_MAX_ID))
+	if ((TRICE_UARTB_MIN_ID <= triceID) && (triceID <= TRICE_UARTB_MAX_ID))
 #else
 	TRICE_UNUSED(triceID)
 #endif
@@ -857,11 +957,11 @@ void TriceNonBlockingDeferredWrite8(int triceID, const uint8_t* enc, size_t encL
 #endif // #if TRICE_DEFERRED_UARTB == 1
 
 #if (TRICE_DEFERRED_AUXILIARY8 == 1)
-#if defined(TRICE_DEFERRED_AUXILIARY8_MIN_ID) && defined(TRICE_DEFERRED_AUXILIARY8_MAX_ID)
+#if (TRICE_DEFERRED_AUXILIARY8_MIN_ID != 0) && (TRICE_DEFERRED_AUXILIARY8_MAX_ID != 0)
 #if TRICE_DEFERRED_TRANSFER_MODE == TRICE_MULTI_PACK_MODE
 #error configuration: TRICE_MULTI_PACK_MODE cannot support ID routing, consider TRICE_SINGLE_PACK_MODE
 #endif
-	if ((TRICE_DEFERRED_AUXILIARY8_MIN_ID < triceID) && (triceID < TRICE_DEFERRED_AUXILIARY8_MAX_ID))
+	if ((TRICE_DEFERRED_AUXILIARY8_MIN_ID <= triceID) && (triceID <= TRICE_DEFERRED_AUXILIARY8_MAX_ID))
 #else
 	TRICE_UNUSED(triceID)
 #endif
@@ -871,11 +971,11 @@ void TriceNonBlockingDeferredWrite8(int triceID, const uint8_t* enc, size_t encL
 #endif // #if (TRICE_DEFERRED_AUXILIARY8 == 1)
 
 #if (TRICE_DEFERRED_AUXILIARY32 == 1)
-#if defined(TRICE_DEFERRED_AUXILIARY32_MIN_ID) && defined(TRICE_DEFERRED_AUXILIARY32_MAX_ID)
+#if (TRICE_DEFERRED_AUXILIARY32_MIN_ID != 0) && (TRICE_DEFERRED_AUXILIARY32_MAX_ID != 0)
 #if TRICE_DEFERRED_TRANSFER_MODE == TRICE_MULTI_PACK_MODE
 #error configuration: TRICE_MULTI_PACK_MODE cannot support ID routing, consider TRICE_SINGLE_PACK_MODE
 #endif
-	if ((TRICE_DEFERRED_AUXILIARY32_MIN_ID < triceID) && (triceID < TRICE_DEFERRED_AUXILIARY32_MAX_ID))
+	if ((TRICE_DEFERRED_AUXILIARY32_MIN_ID <= triceID) && (triceID <= TRICE_DEFERRED_AUXILIARY32_MAX_ID))
 #else
 	TRICE_UNUSED(triceID)
 #endif
@@ -889,8 +989,8 @@ void TriceNonBlockingDeferredWrite8(int triceID, const uint8_t* enc, size_t encL
 #endif // #if (TRICE_DEFERRED_AUXILIARY32 == 1)
 
 #if (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE == 1)
-#if defined(TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID) && defined(TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID)
-	if ((TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID < triceID) && (triceID < TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID))
+#if (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID != 0) && (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID != 0)
+	if ((TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID <= triceID) && (triceID <= TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID))
 #if TRICE_DEFERRED_TRANSFER_MODE == TRICE_MULTI_PACK_MODE
 #error configuration: TRICE_MULTI_PACK_MODE cannot support ID routing, consider TRICE_SINGLE_PACK_MODE
 #endif
@@ -1015,116 +1115,116 @@ void TRiceAssertFalseFn(uint16_t idN, int flag) {
 
 #ifdef TRICE_N
 
-void triceN(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(triceN)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE_N(id(tid), fmt, buf, n);
 }
 
-void TriceN(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TriceN)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE_N(Id(tid), fmt, buf, n);
 }
 
-void TRiceN(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TRiceN)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE_N(ID(tid), fmt, buf, n);
 }
 
-void trice8B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(trice8B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE8_B(id(tid), fmt, buf, n);
 }
 
-void Trice8B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(Trice8B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE8_B(Id(tid), fmt, buf, n);
 }
 
-void TRice8B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TRice8B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE8_B(ID(tid), fmt, buf, n);
 }
 
-void trice16B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(trice16B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE16_B(id(tid), fmt, buf, n);
 }
 
-void Trice16B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(Trice16B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE16_B(Id(tid), fmt, buf, n);
 }
 
-void TRice16B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TRice16B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE16_B(ID(tid), fmt, buf, n);
 }
 
-void trice32B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(trice32B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE32_B(id(tid), fmt, buf, n);
 }
 
-void Trice32B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(Trice32B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE32_B(Id(tid), fmt, buf, n);
 }
 
-void TRice32B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TRice32B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE32_B(ID(tid), fmt, buf, n);
 }
 
 #if (TRICE_64_BIT_SUPPORT == 1)
-void trice64B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(trice64B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE64_B(id(tid), fmt, buf, n);
 }
 
-void Trice64B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(Trice64B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE64_B(Id(tid), fmt, buf, n);
 }
 
-void TRice64B(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TRice64B)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE64_B(ID(tid), fmt, buf, n);
 }
 #endif // (TRICE_64_BIT_SUPPORT == 1)
 
 #if TRICE_LEGACY_RPC_SUPPORT == 1
 
-void trice8F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(trice8F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE8_F(id(tid), fmt, buf, n);
 }
 
-void Trice8F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(Trice8F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE8_F(Id(tid), fmt, buf, n);
 }
 
-void TRice8F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TRice8F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE8_F(ID(tid), fmt, buf, n);
 }
 
-void trice16F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(trice16F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE16_F(id(tid), fmt, buf, n);
 }
 
-void Trice16F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(Trice16F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE16_F(Id(tid), fmt, buf, n);
 }
 
-void TRice16F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TRice16F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE16_F(ID(tid), fmt, buf, n);
 }
 
-void trice32F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(trice32F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE32_F(id(tid), fmt, buf, n);
 }
 
-void Trice32F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(Trice32F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE32_F(Id(tid), fmt, buf, n);
 }
 
-void TRice32F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TRice32F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE32_F(ID(tid), fmt, buf, n);
 }
 
 #if (TRICE_64_BIT_SUPPORT == 1)
-void trice64F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(trice64F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE64_F(id(tid), fmt, buf, n);
 }
 
-void Trice64F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(Trice64F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE64_F(Id(tid), fmt, buf, n);
 }
 
-void TRice64F(int tid, char const* fmt, const void* buf, uint32_t n) {
+void(TRice64F)(int tid, char const* fmt, const void* buf, uint32_t n) {
 	TRICE64_F(ID(tid), fmt, buf, n);
 }
 #endif // (TRICE_64_BIT_SUPPORT == 1)

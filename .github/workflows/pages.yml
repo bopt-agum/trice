@@ -4,6 +4,10 @@ on:
   push:
     branches: ["main"]          # Run this workflow on every push to the main branch
   workflow_dispatch:            # Allow manual triggering of the workflow from the GitHub UI
+  workflow_run:
+    workflows: ["Repository statistics"]
+    types: [completed]
+    branches: ["main"]
 
 permissions:
   contents: read                # Required to read the repository contents
@@ -16,112 +20,106 @@ concurrency:
 
 jobs:
   build:
+    # Only successful statistics runs from this repository may request a rebuild.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest      # Use the latest Ubuntu runner
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         # This checks out the repository so subsequent steps can read README.md,
-        # docs/TriceUserManual.md, etc.
+        # the UM, Guide and RM chapters in docs/, etc.
 
-      - name: Generate index.md from README.md for GitHub Pages
-        shell: bash
+      - name: Prepare documentation for GitHub Pages
         run: |
-          set -euo pipefail
-
-          # Create index.md with Jekyll front matter.
-          # This file is NOT committed; it only exists in the build workspace
-          # and becomes the site homepage on GitHub Pages.
-          {
-            echo '---'
-            echo 'layout: default'
-            echo '---'
-            echo
-
-            # Copy README.md, but rewrite all links that point to
-            # ./docs/TriceUserManual.md (with or without anchors) so they
-            # target the rendered HTML page instead.
-            #
-            # Examples in README.md:
-            #   [Manual](./docs/TriceUserManual.md)
-            #   [Speed](./docs/TriceUserManual.md#trice-speed)
-            #
-            # All become (in index.md for Pages):
-            #   ...](./docs/TriceUserManual.html#trice-speed)
-            sed -E 's,./docs/TriceUserManual\.md,./docs/TriceUserManual.html,g' README.md
-          } > index.md
-
-      - name: Prepare TriceUserManual.md for GitHub Pages
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          # We want docs/TriceUserManual.md to remain GitHub-friendly in the repo
-          # with relative links like:
-          #   [freedom](../internal/emitter/lineTransformerANSI.go)
-          #   [Something](./StructuredLoggingWithTrice.md)
-          #
-          # On the published site we prefer those links to open the GitHub file view,
-          # so the user sees the source file with syntax highlighting, blame, etc.
-          #
-          # Strategy:
-          #   1. Copy the original manual to a temporary file.
-          #   2. Rewrite all "normal" Markdown links (NOT images) of the form
-          #        [text](../path...)
-          #      to:
-          #        [text](https://github.com/rokath/trice/blob/main/path...)
-          #
-          #      and all links of the form
-          #        [text](./path...)
-          #      to:
-          #        [text](https://github.com/rokath/trice/blob/main/docs/path...)
-          #
-          # Notes:
-          #   - We explicitly avoid matching image syntax `![alt](...)` by requiring
-          #     that the character before '[' is either start-of-line or not '!'.
-          #   - We rewrite everything inside the parentheses up to the closing ')',
-          #     including any #anchor, so anchors are preserved in the final URL.
-
-          cp docs/TriceUserManual.md /tmp/TriceUserManual.md
-
-          sed -E '
-            # Rewrite links of the form [text](../path...)
-            # Capture:
-            #   (^|[^!])   -> group 1: start of line OR a character that is NOT "!"
-            #   (\[[^]]*\]) -> group 2: the [link text]
-            #   \(\.\./([^)]+)\) -> group 3: everything after "../" up to ")"
-            #
-            # Replacement:
-            #   \1\2(https://github.com/rokath/trice/blob/main/\3)
-            #
-            # Examples:
-            #   [freedom](../internal/emitter/lineTransformerANSI.go)
-            #   -> [freedom](https://github.com/rokath/trice/blob/main/internal/emitter/lineTransformerANSI.go)
-            s#(^|[^!])(\[[^]]*\])\(\.\./([^)]+)\)#\1\2(https://github.com/rokath/trice/blob/main/\3)#g
-
-            # Rewrite links of the form [text](./path...)
-            # Here docs/TriceUserManual.md lives in docs/, so "./path"
-            # corresponds to "docs/path" in the repository.
-            #
-            # Examples:
-            #   [Spec](./StructuredLoggingWithTrice.md)
-            #   -> [Spec](https://github.com/rokath/trice/blob/main/docs/StructuredLoggingWithTrice.md)
-            s#(^|[^!])(\[[^]]*\])\(./([^)]+)\)#\1\2(https://github.com/rokath/trice/blob/main/docs/\3)#g
-          ' /tmp/TriceUserManual.md > docs/TriceUserManual.md
+          python3 scripts/_340_prepare_pages.py
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
         # Prepares the environment (paths, tokens, etc.) for the Pages build.
 
+      - name: Prepare writable site output directory
+        # Keep the output root owned by the runner so statistics can be added
+        # after the Jekyll container creates the documentation files.
+        shell: bash
+        run: mkdir -p _site
+
       - name: Build with Jekyll
         uses: actions/jekyll-build-pages@v1
         with:
-          source: ./             # Build from the repository root
+          source: ./temp/pages-source # Same prepared tree as the local build
           destination: ./_site   # Generated static site output
 
         # Jekyll will:
-        # - Use _config.yml in the repository root.
-        # - Use index.md (generated above) as the homepage.
-        # - Render docs/TriceUserManual.md (modified above) as a page.
+        # - Use the staged _config.yml and unchanged, versioned index.md.
+        # - Include the staged README as the homepage, without a second entry.
+        # - Render staged documentation; authored files remain untouched.
+
+      - name: Include repository statistics in the existing site
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Before the first collection, keep publishing the documentation normally.
+          stats_ref=$(git ls-remote --heads origin refs/heads/github-repo-stats)
+          if [ -z "$stats_ref" ]; then
+            echo "NOTICE: github-repo-stats branch is absent; publishing documentation without statistics."
+            exit 0
+          fi
+
+          # Read only the generated report; never check out or run data-branch code.
+          git fetch --no-tags --depth=1 origin refs/heads/github-repo-stats
+          mkdir -p _statistics
+          git archive FETCH_HEAD rokath/trice/latest-report | tar -x -C _statistics
+          report="_statistics/rokath/trice/latest-report"
+          if [ ! -s "$report/report.html" ]; then
+            echo "::error::Expected a nonempty $report/report.html from github-repo-stats. Generated files:"
+            find _statistics -type f
+            exit 1
+          fi
+
+          # Add a separate subtree after Jekyll; existing documentation is untouched.
+          mkdir -p _site/stats/report
+          cp -R "$report/." _site/stats/report/
+
+          # Optional until the first download collection; data-branch code is never run.
+          downloads_link='<p>Release download charts will appear after the first download collection.</p>'
+          downloads_report='rokath/trice/downloads/report'
+          if git cat-file -e "FETCH_HEAD:$downloads_report" 2>/dev/null; then
+            git archive FETCH_HEAD "$downloads_report" | tar -x -C _statistics
+            for artifact in index.html by-release.svg over-time.svg; do
+              if [ ! -s "_statistics/$downloads_report/$artifact" ]; then
+                echo "::error::Expected a nonempty _statistics/$downloads_report/$artifact. Generated files:"
+                find _statistics -type f
+                exit 1
+              fi
+            done
+            mkdir -p _site/stats/downloads
+            cp -R "_statistics/$downloads_report/." _site/stats/downloads/
+            downloads_link='<p><a href="downloads/">Release download charts: totals by release and over time</a></p>'
+          fi
+          cat > _site/stats/index.html <<HTML
+          <!doctype html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Trice project statistics</title>
+          </head>
+          <body>
+          <p><a href="../">Trice documentation</a></p>
+          <h1>Project statistics</h1>
+          <p><strong>GitHub activity statistics are not a count of unique Trice users. Automated access and repeated downloads are included.</strong></p>
+          <p>Cumulative unique visitors and cloners add daily values; they are not unique people across the displayed period. Missing values may appear as zero. Historical stars and forks are reconstructed from entries that still exist.</p>
+          <p>The unchanged upstream report shows its generation time in UTC. Release downloads are shown separately.</p>
+          $downloads_link
+          <p><a href="report/report.html">Open the full report</a></p>
+          <iframe src="report/report.html" title="GitHub activity report" style="width:100%;height:80vh;border:0"></iframe>
+          </body>
+          </html>
+          HTML
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5

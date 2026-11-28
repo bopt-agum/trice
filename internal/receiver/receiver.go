@@ -1,39 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// This is possibly obsolete information!
-///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// Package receiver is responsible for getting and handling the bytes from the communication port.
-// There ae different communication ports possible: COM, RTT, TCP...
-// It is activated by the trice package and calls emit.Trice() on received bytes chunks.
+// Package receiver opens raw input streams for the host logger. Framing and
+// event decoding belong to the decoder selected by the translator.
 //
-// Implementation
-// ==============
-// - trice.DoReceive() is called when trice ist started in log or receiver mode
-// - In dependence on receiverDevice DoSerial() or DoSeggerRTT() or ... is activated (named DoDevice() from now)
-// - DoDevice()
-//   - performs device specific initialization
-//   - performs Start() which starts the go routine receiving(), responsible for raw data (see below)
-//   - and ends in device.doReceive()
-// - device is a composed type from triceReceiver (common functionality) and deviceReceiver (device specific functionality)
-// - The newDevice(...) function creates the device specific instance and links to it the triceReceiver instance created by
-// device.triceReceiver = newTriceReceiver(device). The device parameter for newTriceReceiver() is the linked device interface
-// into the triceReceiver instance so that the in this way composed device instance can use the common triceReceiver parts as well.
-// - receiving()
-//  - scans the incoming data stream for valid headers,
-//  - and puts these into the triceChannel, when trice headers
-//  - or puts them together with the following package data into the buffer channel if it is a valid package
-//  - It is up to the trice implementation to add more channels here for other protocols
-// - doReceive() is the endless loop waiting for data in the channels filled in by receiving()
-//  - All incoming buffer packets are collected into a byte slice for later usage (case `TRICE_RUNTIME_GENERATED_STRINGS_SUPPORT_EXPERIMENTAL`)
-//  - If a trice header comes out of the triceChannel emit.Trice() is called
-///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
+// args.logLoop owns the io.ReadWriteCloser returned by NewReadWriteCloser and
+// any byte-display or binary-capture wrappers. Closing the outermost wrapper
+// releases its source and capture file; diagnostic writers remain open.
+// Wrappers forward outgoing target commands separately from received bytes.
 package receiver
 
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -41,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -59,9 +39,6 @@ var (
 
 	// PortArguments are the trice receiver device specific arguments.
 	PortArguments string
-
-	// ExecCommand is a commandline to be executed.
-	ExecCommand string
 
 	// DefaultLinkArgs replaces "default" args value for ST-LINK and J-LINK port.
 	DefaultLinkArgs = "-Device STM32F030R8 -if SWD -Speed 4000 -RTTChannel 0 -RTTSearchRanges 0x20000000_0x1000"
@@ -147,9 +124,9 @@ type tcp4 struct {
 	conn *net.TCPConn
 }
 
-// newTCP4Connection returns a readCloser capable tcp4 instance.
-func newTCP4Connection(endpoint string) *tcp4 {
-	r := &tcp4{}
+// newTCP4Connection opens a TCP command and input connection owned by the caller.
+func newTCP4Connection(w io.Writer, endpoint string) *tcp4 {
+	r := &tcp4{w: w}
 	addr, err := net.ResolveTCPAddr("tcp4", endpoint)
 	if err != nil {
 		log.Fatal(endpoint, err)
@@ -178,15 +155,15 @@ func (p *tcp4) Close() error {
 	return p.conn.Close()
 }
 
-// udp holds an open udp connection.
+// udp4 holds a UDP listener without a configured reply peer.
 type udp4 struct {
 	w    io.Writer // os.Stdout
 	conn *net.UDPConn
 }
 
-// newTCP4Connection returns a readCloser capable tcp4 instance.
-func newUDPConnection(endpoint string) *udp4 {
-	r := &udp4{}
+// newUDPConnection opens a UDP input listener owned by the caller.
+func newUDPConnection(w io.Writer, endpoint string) *udp4 {
+	r := &udp4{w: w}
 	addr, err := net.ResolveUDPAddr("udp4", endpoint)
 	if err != nil {
 		log.Fatal(endpoint, err)
@@ -206,8 +183,9 @@ func (p *udp4) Read(b []byte) (int, error) {
 	return n, err
 }
 
+// Write rejects commands because this listener has no configured reply peer.
 func (p *udp4) Write(b []byte) (int, error) {
-	panic("udp4.Write not implemented")
+	return 0, errors.New("UDP4 target commands are not supported: no reply address is configured")
 }
 
 // Close is part of the exported interface io.ReadCloser. It ends the connection.
@@ -225,9 +203,9 @@ type file struct {
 	fh afero.File
 }
 
-// newFileReader returns a readCloser capable file instance.
-func newFileReader(fSys *afero.Afero, fn string) *file {
-	r := &file{}
+// newFileReader opens fn read-only; command writes are discarded.
+func newFileReader(w io.Writer, fSys *afero.Afero, fn string) *file {
+	r := &file{w: w}
 	fh, err := fSys.Open(fn)
 	if err != nil {
 		log.Fatal(fn, err)
@@ -254,14 +232,13 @@ func (p *file) Close() error {
 	return p.fh.Close()
 }
 
-// NewReadWriteCloser returns a ReadCloser for the specified port and its args.
-// err is nil on successful open.
-// When port is "COMn" args can be used to be "TARM" to use a different driver for dynamic testing.
-// When port is "DUMP", args is expected to be a space or comma separated hex print like "09 a1 fe"
-// When port is "BUFFER", args is expected to be a decimal byte sequence in the same format as for example coming from one of the other ports.
-// When port is "JLINK", args contains JLinkRTTLogger.exe specific parameters described inside UM08001_JLink.pdf.
-// When port is "STLINK", args has the same format as for "JLINK"
-// When port is "OPENOCD", args is []string{"-f", "openocd.cfg"}
+// NewReadWriteCloser opens the selected transport or replay source.
+// The caller closes the returned stream, or its outermost wrapper; w is borrowed
+// for diagnostics. TCP, UDP and file constructors call log.Fatal on open errors.
+//
+// DUMP/HEX accept hexadecimal bytes such as "09 a1 fe"; BUFFER/DEC accept decimal
+// bytes such as "9 161 254". JLINK/STLINK use logger arguments; OPENOCD uses the
+// fixed "-f openocd.cfg" configuration in link.NewDevice.
 func NewReadWriteCloser(w io.Writer, fSys *afero.Afero, verbose bool, port, args string) (r io.ReadWriteCloser, err error) {
 	if Verbose {
 		if args == "default" {
@@ -296,10 +273,7 @@ func NewReadWriteCloser(w io.Writer, fSys *afero.Afero, verbose bool, port, args
 		if Verbose {
 			fmt.Fprintln(w, "PortArguments=", args)
 		}
-		if ExecCommand != "" {
-			fmt.Println("todo: execute ", ExecCommand)
-		}
-		l := newTCP4Connection(args)
+		l := newTCP4Connection(w, args)
 		r = l
 	case "UDP4":
 		if args == "default" { // nothing assigned in args
@@ -308,10 +282,7 @@ func NewReadWriteCloser(w io.Writer, fSys *afero.Afero, verbose bool, port, args
 		if Verbose {
 			fmt.Fprintln(w, "PortArguments=", args)
 		}
-		if ExecCommand != "" {
-			fmt.Println("todo: execute ", ExecCommand)
-		}
-		l := newUDPConnection(args)
+		l := newUDPConnection(w, args)
 		r = l
 	case "FILE", "FILEBUFFER":
 		if args == "default" { // nothing assigned in args
@@ -320,7 +291,7 @@ func NewReadWriteCloser(w io.Writer, fSys *afero.Afero, verbose bool, port, args
 		if Verbose {
 			fmt.Fprintln(w, "PortArguments=", args)
 		}
-		r = newFileReader(fSys, args)
+		r = newFileReader(w, fSys, args)
 	case "DUMP", "HEX":
 		if args == "default" { // nothing assigned in args
 			args = DefaultDumpArgs
@@ -350,21 +321,28 @@ func NewReadWriteCloser(w io.Writer, fSys *afero.Afero, verbose bool, port, args
 			args = DefaultCOMArgs
 		}
 		if verbose {
-			fmt.Println("Assuming", port, "is serial port.")
+			fmt.Fprintln(w, "Assuming", port, "is serial port.")
 			fmt.Fprintln(w, "PortArguments=", args)
 		}
 		var c com.COMport // interface type
-		//if args == "TARM" { // for comparing dynamic behavior
-		//	c = com.NewCOMPortTarm(w, verbose, port)
-		//} else {
 		c = com.NewPort(w, port, verbose)
-		//}
 		if !c.Open() {
 			err = fmt.Errorf("can not open %s", port)
 		}
 		r = c
 	}
 	return
+}
+
+// IsFiniteInput distinguishes replay sources from live streams. TCP4BUFFER
+// finishes on peer EOF, never on a temporary empty read; FILE keeps tailing.
+func IsFiniteInput(port string) bool {
+	switch strings.ToUpper(port) {
+	case "FILEBUFFER", "TCP4BUFFER", "HEX", "DUMP", "DEC", "BUFFER":
+		return true
+	default:
+		return false
+	}
 }
 
 // buffer is just here to make bytes.Buffer an io.ReadWriteCloser.
@@ -384,13 +362,15 @@ func (b *buffer) Close() error {
 //
 //	//
 type binaryLogger struct {
-	w io.Writer
-	r io.ReadCloser
+	w         io.Writer
+	r         io.ReadWriteCloser
+	closeOnce sync.Once // Closing a wrapper owns both source and logfile, once.
+	closeErr  error
 }
 
-// NewBinaryLogger returns a ReadWriteCloser `in` which is internally using reader `from`.
-// Calling the `in` Read method leads to internally calling the `from` Read method
-// but lets to do some additional logging
+// NewBinaryLogger appends received bytes to BinaryLogfileName unless capture is
+// disabled. The wrapper owns from and the capture file, closing each once.
+// The diagnostic writer w is borrowed; outgoing commands are only forwarded.
 func NewBinaryLogger(w io.Writer, fSys *afero.Afero, from io.ReadWriteCloser) (in io.ReadWriteCloser) {
 	fn := BinaryLogfileName
 	if fn == "none" || fn == "off" || fn == "nul" || fn == "" {
@@ -413,18 +393,38 @@ func NewBinaryLogger(w io.Writer, fSys *afero.Afero, from io.ReadWriteCloser) (i
 	return p
 }
 
+// Read preserves the source's byte count and error, including bytes read with
+// EOF. Capture failures are joined with the input error without hiding the count.
 func (p *binaryLogger) Read(buf []byte) (count int, err error) {
 	count, err = p.r.Read(buf)
-	if 0 < count || (err != nil && err != io.EOF) {
-		p.w.Write(buf[:count])
+	if count == 0 {
+		return
+	}
+	written, writeErr := p.w.Write(buf[:count])
+	if writeErr != nil {
+		return count, errors.Join(err, fmt.Errorf("write binary logfile: %w", writeErr))
+	}
+	if written != count {
+		return count, errors.Join(err, io.ErrShortWrite)
 	}
 	return
 }
 
-// Close is needed to satisfy the ReadCloser interface.
-func (p *binaryLogger) Close() error { return nil }
+// Close releases both owned resources even if closing the first one fails.
+func (p *binaryLogger) Close() error {
+	p.closeOnce.Do(func() {
+		if p.r != nil {
+			p.closeErr = p.r.Close()
+		}
+		if closer, ok := p.w.(io.Closer); ok {
+			p.closeErr = errors.Join(p.closeErr, closer.Close())
+		}
+	})
+	return p.closeErr
+}
 
-func (p *binaryLogger) Write(buf []byte) (count int, err error) { return 0, nil }
+// Write preserves the command channel; only incoming bytes belong in the log.
+func (p *binaryLogger) Write(buf []byte) (int, error) { return p.r.Write(buf) }
 
 //                                                                                               //
 ///////////////////////////////////////////////////////////////////////////////////////////////////
@@ -434,15 +434,16 @@ func (p *binaryLogger) Write(buf []byte) (count int, err error) { return 0, nil 
 //
 //	//
 type bytesViewer struct {
-	w io.Writer
-	r io.ReadWriteCloser
+	w         io.Writer
+	r         io.ReadWriteCloser
+	closeOnce sync.Once // The diagnostic writer is borrowed; only the source is owned.
+	closeErr  error
 }
 
-// NewBytesViewer returns a ReadCloser `in` which is internally using reader `from`.
-// Calling the `in` Read method leads to internally calling the `from` Read method
-// but lets to do some additional action like logging
+// NewBytesViewer displays received bytes in hexadecimal on w and forwards target
+// commands unchanged. The wrapper owns from but leaves the borrowed w open.
 func NewBytesViewer(w io.Writer, from io.ReadWriteCloser) (in io.ReadWriteCloser) {
-	p := &bytesViewer{w, from}
+	p := &bytesViewer{w: w, r: from}
 	return p
 }
 
@@ -462,103 +463,18 @@ func (p *bytesViewer) Read(buf []byte) (count int, err error) {
 	return
 }
 
-// Close is needed to satisfy the ReadCloser interface.
-func (p *bytesViewer) Close() error { return nil }
+// Close delegates to the source once and leaves the borrowed writer open.
+func (p *bytesViewer) Close() error {
+	p.closeOnce.Do(func() {
+		if p.r != nil {
+			p.closeErr = p.r.Close()
+		}
+	})
+	return p.closeErr
+}
 
-// Close is needed to satisfy the ReadCloser interface.
-func (p *bytesViewer) Write(_ []byte) (int, error) { return 0, nil }
+// Write forwards commands without presenting them as received bytes.
+func (p *bytesViewer) Write(buf []byte) (int, error) { return p.r.Write(buf) }
 
 //                                                                                               //
 ///////////////////////////////////////////////////////////////////////////////////////////////////
-
-///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// This is possibly obsolete code
-///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-//  // Loop prepares writing and list and provides a retry mechanism for unplugged UART.
-//  func Loop() {
-//
-//  	list := id.New()
-//  	sw := emitter.New(emitter.Prefix)
-//
-//  	for {
-//
-//  		// (re-)setup input port
-//  		rc, e := NewReader(Port, PortArguments)
-//  		if nil != e {
-//  			if Verbose {
-//  				fmt.Println(e)
-//  			}
-//  			return // true
-//  		}
-//  		defer rc.Close()
-//  		if ShowInputBytes {
-//  			rc = newBytesViewer(rc)
-//  		}
-//
-//  		f := decoder.Translate(os.Stdout,sw, list, rc)
-//  		if false == f {
-//  			return
-//  		}
-//
-//  		time.Sleep(100 * time.Millisecond) // retry interval
-//  	}
-//  }
-//
-//  // errorFatal ends in osExit(1) if err not nil.
-//  func errorFatal(err error) {
-//  	if nil == err {
-//  		return
-//  	}
-//  	if Verbose {
-//  		_, file, line, _ := runtime.Caller(1)
-//  		log.Fatal(err, " "+filepath.Base(file)+" ", line)
-//  	}
-//  	log.Fatal(err)
-//
-//  // not needed
-//  func runEsc2(sw *emitter.TriceLineComposer, list *id.List) {
-//  again: // (re-)setup input port
-//  	portReader, e := decoder.NewReader(Port, "")
-//  	if nil != e {
-//  		if verbose {
-//  			fmt.Println(e)
-//  		}
-//  		time.Sleep(1000 * time.Millisecond)
-//  		goto again
-//  	}
-//  	defer portReader.Close()
-//  	if showInputBytes {
-//  		portReader = newBytesViewer(portReader)
-//  	}
-//  	//var dec decoder.StringsReader = decoder.NewEsc(list, portReader)
-//  }
-//
-//
-//  // This works well but is not well refactored
-//  func receiveEscTricesAndDisplayAnsiColor(
-//  	sw *emitter.TriceLineComposer,
-//  	rd io.ReadCloser,
-//  	list *id.List,
-//  	hardReadError chan bool) (et *translator.EscTranslator) {
-//
-//  	// uses rd for reception and the io.StringWriter interface sw for writing.
-//  	// collects trice bytes to a complete esc trice message, generates the appropriate string using list and writes it to the provided io.StringWriter
-//  	et = translator.NewEscTrices(sw, list, rd, hardReadError)
-//  	return
-//  }
-//
-//  func receiveBareSimpleTricesAndDisplayAnsiColor(
-//  	sw *emitter.TriceLineComposer,
-//  	rd io.ReadCloser,
-//  	list *id.List,
-//  	hardReadError chan bool) (bt *translator.BareTranslator) {
-//
-//  	// triceAtomsReceiver uses the io.Reader interface from s and implements the TriceAtomsReceiver interface.
-//  	// It scans the raw input byte stream and decodes the trice atoms it transmits to the TriceAtomsReceiver interface.
-//  	triceAtomsReceiver := receiver.NewTricesfromBare(rd, hardReadError)
-//
-//  	// bt uses triceAtomsReceiver for reception and the io.StringWriter interface sw for writing.
-//  	// It collects trice atoms to a complete trice, generates the appropriate string using list and writes it to the provided io.StringWriter
-//  	bt = translator.NewSimpleTrices(sw, list, triceAtomsReceiver)
-//  	return
-//  }

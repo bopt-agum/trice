@@ -4,6 +4,8 @@ package args
 
 import (
 	"flag"
+
+	"github.com/rokath/trice/internal/vis"
 )
 
 var (
@@ -31,6 +33,9 @@ var (
 	// BuiltBy is an optional builder identifier (see .goreleaser.yaml).
 	BuiltBy string
 
+	// visRules retains every repeatable -vis specification in command-line order.
+	visRules vis.RuleStrings
+
 	// fsScAdd is flag set for sub command 'add' for updating ID list without touching the sources.
 	fsScAdd *flag.FlagSet
 
@@ -42,6 +47,9 @@ var (
 
 	// fsScInsert is flag set for sub command 'insert' for updating src tree and ID list.
 	fsScInsert *flag.FlagSet
+
+	// fsScBind is the flag set for generating stable ID sidecars without instrumenting user sources.
+	fsScBind *flag.FlagSet
 
 	// fsScHelp is flag set for sub command 'help'.
 	fsScHelp *flag.FlagSet
@@ -73,6 +81,7 @@ var (
 	scanHelp          bool // flag for partial help
 	shutdownHelp      bool // flag for partial help
 	insertIDsHelp     bool // flag for partial help
+	bindIDsHelp       bool // flag for partial help
 	versionHelp       bool // flag for partial help
 	cleanIDsHelp      bool // flag for partial help
 )

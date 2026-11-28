@@ -2,6 +2,12 @@
 # folders
 **/dist/
 **/build/
+**/generated/trice_*_K*.h
+**/generated/trice_sidecar_*.h
+**/generated/trice-fields.txt
+**/generated/*.oneline.json
+**/generated/*.c
+**/bin/
 **/out/
 **/out.gcc/
 **/out.clang/
@@ -9,14 +15,47 @@
 .gocache/
 
 # files
+# Demo location tables are regenerated locally; keep test fixtures and archives tracked.
+/demoLI.json
+/demo/*/li.json
+/examples/*/li.json
 **/gccLinksClangWarning.txt
 **/.mxproject
 **/.DS_Store
+**/*.bkp
+# Generated only when a root-level log capture or C table is explicitly requested.
+/trice.bin
+/til.c
+# The TriceAbc build regenerates this table before compiling the receiver nodes.
+/examples/TriceAbc/NodeLib/til.c
 internal/receiver/trices.raw
 coverage.out
 *.log
 .idea/workspace.xml
-# The user manual PDF is treated as a generated artifact.
-# It is created locally on demand and in the release workflow,
-# but it is no longer versioned in git.
+# Manual PDFs and EPUBs are generated locally and in the release workflow,
+# and are not versioned in Git.
+docs/TriceReferenceManual.pdf
 docs/TriceUserManual.pdf
+docs/TriceReferenceManual.epub
+docs/TriceUserManual.epub
+
+examples/**/*.bus
+
+# Cortex-Debug views are local state; keep shared launch and task configurations.
+/examples/G0B1_bare/.vscode/.cortex-debug.peripherals.state.json
+/examples/G0B1_bare/.vscode/.cortex-debug.registers.state.json
+/examples/G0B1_features/.vscode/.cortex-debug.peripherals.state.json
+/examples/G0B1_features/.vscode/.cortex-debug.registers.state.json
+/examples/G0B1_inst/.vscode/.cortex-debug.peripherals.state.json
+/examples/G0B1_inst/.vscode/.cortex-debug.registers.state.json
+/examples/G0B1_log/.vscode/.cortex-debug.peripherals.state.json
+/examples/G0B1_log/.vscode/.cortex-debug.registers.state.json
+/examples/L432_bare/.vscode/.cortex-debug.peripherals.state.json
+/examples/L432_bare/.vscode/.cortex-debug.registers.state.json
+/examples/L432_inst/.vscode/.cortex-debug.peripherals.state.json
+/examples/L432_inst/.vscode/.cortex-debug.registers.state.json
+
+# Local Codex handover archives and Python bytecode are not project sources.
+/docs/_scratchPad/codex-handover-*.zip
+/docs/_scratchPad/__pycache__/
+/scripts/__pycache__/

@@ -19,6 +19,10 @@ import (
 
 // SubCmdIdClean performs sub-command clean, zeroing or removing trice IDs from source tree.
 func SubCmdIdClean(w io.Writer, fSys *afero.Afero) error {
+	defer func() { ExplainAliases(w, IDData.idToTrice) }()
+	if len(ContextEnrichment) != 0 {
+		return switchSourceContext(w, fSys, true)
+	}
 	return IDData.cmdSwitchTriceIDs(w, fSys, IDData.triceIDCleaning)
 }
 
@@ -33,7 +37,7 @@ func (p *idData) processTriceIDCleaning(w io.Writer, fSys *afero.Afero, path str
 		return msg.OnErrFv(w, err)
 	}
 
-	out, modified, err := p.cleanTriceIDs(w, ToLIPath(path), in, a)
+	out, modified, err := p.cleanTriceIDs(w, ToLIFile(path), path, in, a)
 	p.join(err)
 	if p.err != nil {
 		return msg.OnErrFv(w, err)
@@ -64,7 +68,7 @@ func (p *idData) processTriceIDCleaning(w io.Writer, fSys *afero.Afero, path str
 // cleanTriceIDs sets all trice IDs inside in to 0. If an ID is not inside til.json it is added.
 // If an ID is inside til.json referencing to a different trice, it is set to 0 inside in.
 // All valid IDs are used to build a new li.json file.
-func (p *idData) cleanTriceIDs(w io.Writer, path string, in []byte, a *ant.Admin) (out []byte, modified bool, err error) {
+func (p *idData) cleanTriceIDs(w io.Writer, path, sourcePath string, in []byte, a *ant.Admin) (out []byte, modified bool, err error) {
 	var idn TriceID                              // idn is the last found id inside the source.
 	var idS string                               // idS is the "iD(n)" statement, if found.
 	var ignore bool                              // ignore gets true if a found trice statement is skipped.
@@ -74,8 +78,16 @@ func (p *idData) cleanTriceIDs(w io.Writer, path string, in []byte, a *ant.Admin
 	var delta int                                // offset change cause by ID statement insertion
 	var t TriceFmt                               // t is the actual located trice.
 	line := 1                                    // line counts source code lines, these start with 1.
+	// Match the preflight plan even when some sites have no removable ID.
+	siteIndex := 0
 	if p.err != nil {
 		return
+	}
+	// Read enriched IDs with the same selector policy as insert, before the
+	// source transformation removes a fully matching CE suffix.
+	rules, err := parseContextRules(ContextEnrichment)
+	if err != nil {
+		return nil, false, err
 	}
 	for {
 		idn = 0                 // clear here
@@ -83,6 +95,12 @@ func (p *idData) cleanTriceIDs(w io.Writer, path string, in []byte, a *ant.Admin
 		if loc == nil {
 			break // done
 		}
+		originalTag := ""
+		originalTags, planned := p.sourceBuildTags[filepath.Clean(sourcePath)]
+		if planned && siteIndex < len(originalTags) {
+			originalTag = originalTags[siteIndex]
+		}
+		siteIndex++
 		if loc[3] == loc[4] { // No iD(n) found
 			ignore = true
 		} else {
@@ -92,6 +110,21 @@ func (p *idData) cleanTriceIDs(w io.Writer, path string, in []byte, a *ant.Admin
 				t.Strg = SAliasStrgPrefix + rest[loc[5]:loc[6]] + SAliasStrgSuffix
 			} else {
 				t.Strg = rest[loc[5]+1 : loc[6]-1] // Now we have the complete trice t (Type and Strg). We remove the double quotes wit +1 and -1.
+			}
+			if err = canonicalizeSourceTemplate(&t, rest[loc[6]:]); err != nil {
+				return nil, false, fmt.Errorf("%s:%d: %w", sourcePath, line, err)
+			}
+			if t.isAlias() && !t.isSAlias() && (strings.HasPrefix(t.Strg, SAliasStrgPrefix) || strings.HasSuffix(t.Strg, SAliasStrgSuffix)) {
+				return nil, false, fmt.Errorf("%s:%d: scalar alias %s uses a reserved SAlias boundary", sourcePath, line, t.Alias)
+			}
+			var selected []contextRule
+			if planned {
+				t.Strg, selected, _ = selectTriceContextRules(t, rules, originalTag)
+			} else {
+				t.Strg, selected, _ = selectTriceContextRules(t, rules)
+			}
+			if err := validateAliasContext(t, selected); err != nil {
+				return nil, false, fmt.Errorf("%s:%d: CE: %w", sourcePath, line, err)
 			}
 			idS = rest[loc[3]:loc[4]] // idS is where we expect n.
 			nLoc := matchNb.FindStringIndex(idS)
@@ -128,14 +161,13 @@ func (p *idData) cleanTriceIDs(w io.Writer, path string, in []byte, a *ant.Admin
 		a.Mutex.Lock()                             // several files could contain the same t or idn.
 		tt, ok := IDData.idToTrice[idn]            // check til.json.
 		if !ok {                                   // idn is not inside til.json.
-			IDData.idToTrice[idn] = t // Add idn.
+			IDData.idToTrice[idn] = storedTriceFormat(t) // Add exact persisted identity.
 		} else { // idn is inside til.json.
 
 			// TODO: The following should be done better.
 
-			u := t
-			u.Alias = "" // clear
-			if strings.HasPrefix(u.Strg, SAliasStrgPrefix) && strings.HasSuffix(u.Strg, SAliasStrgSuffix) {
+			u := storedTriceFormat(t)
+			if strings.HasPrefix(strings.ToLower(u.Type), "trice") && strings.HasPrefix(u.Strg, SAliasStrgPrefix) && strings.HasSuffix(u.Strg, SAliasStrgSuffix) {
 				u.Strg, _ = strings.CutPrefix(u.Strg, SAliasStrgPrefix)
 				u.Strg, _ = strings.CutSuffix(u.Strg, SAliasStrgSuffix)
 				u.Strg, _ = strings.CutPrefix(u.Strg, `"`)
@@ -143,11 +175,16 @@ func (p *idData) cleanTriceIDs(w io.Writer, path string, in []byte, a *ant.Admin
 			}
 			uu := tt
 			uu.Alias = "" // clear
-			if strings.HasPrefix(uu.Strg, SAliasStrgPrefix) && strings.HasSuffix(uu.Strg, SAliasStrgSuffix) {
+			if strings.HasPrefix(strings.ToLower(uu.Type), "trice") && strings.HasPrefix(uu.Strg, SAliasStrgPrefix) && strings.HasSuffix(uu.Strg, SAliasStrgSuffix) {
 				uu.Strg, _ = strings.CutPrefix(uu.Strg, SAliasStrgPrefix)
 				uu.Strg, _ = strings.CutSuffix(uu.Strg, SAliasStrgSuffix)
 				uu.Strg, _ = strings.CutPrefix(uu.Strg, `"`)
 				uu.Strg, _ = strings.CutSuffix(uu.Strg, `"`)
+			}
+			// ID-only clean retains the schema already selected by this ID,
+			// even though source still contains free lowercase CE selectors.
+			if len(rules) == 0 && u.Type == uu.Type && matchesInsertContextFormat(u.Strg, uu.Strg) {
+				u.Strg = uu.Strg
 			}
 			if uu != u { // idn references to a different t.
 				fmt.Fprintln(w, "ID", idn, "inside", path, "line", line, "refers to\t", u, "\tbut is used inside til.json for\t", uu, "\t- setting it to 0 and keeping ti.json info.")
@@ -155,7 +192,7 @@ func (p *idData) cleanTriceIDs(w io.Writer, path string, in []byte, a *ant.Admin
 			}
 		}
 		if idn != 0 {
-			IDData.idToLocNew[idn] = TriceLI{path, line} // Add idn to new location information.
+			IDData.idToLocNew[idn] = newTriceLI(sourcePath, line) // Add idn to new location information.
 			if Verbose {
 				fmt.Fprintln(w, idn, path, line, "added to li")
 			}

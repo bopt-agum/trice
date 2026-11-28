@@ -4,6 +4,7 @@
 //! \details Go func triceLogSpecialTest parses additionally this file to collect the expected results line by line for later test execution.
 
 #include "trice.h"
+#include "trice_sidecar_TargetActivity_c_F1E016F27623CC56.h" // trice-bind: keep as last include before this file's Trice calls
 
 // The strings behind "//exp:" are the expected result for each line (-color=off)
 // Lines ending with a comment starting with `//exp:` are executed during the automatic Go tests.
@@ -15,8 +16,8 @@ void TriceCheckSpecial( int n ) {
                 default:
 
                 break; case __LINE__: TRice("Hello World!\n" );          //exp: Time:feed3322default: Hello World!
-                // 'printi' is declared as -alias  in ./_setup_trice_environment.sh and defined here in triceConfig.h which is excluded from parsing in ./_setup_trice_environment.sh.
-                // 'prints' is declared as -salias in ./_setup_trice_environment.sh and defined here in triceConfig.h which is excluded from parsing in ./_setup_trice_environment.sh.
+                // 'printi' is declared as -alias  in ./scripts/_120_setup_trice_environment.sh and defined here in triceConfig.h which is excluded from parsing in ./scripts/_120_setup_trice_environment.sh.
+                // 'prints' is declared as -salias in ./scripts/_120_setup_trice_environment.sh and defined here in triceConfig.h which is excluded from parsing in ./scripts/_120_setup_trice_environment.sh.
                 break; case __LINE__: prints("att:%s.\n", "" );          //exp: Time:        default: att:.
                 break; case __LINE__: prints("att:%s.\n", "g" );         //exp: Time:        default: att:g.
                 break; case __LINE__: prints("att:%s.\n", "gg" );        //exp: Time:        default: att:gg.

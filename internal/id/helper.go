@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/rokath/trice/internal/fmtspec"
@@ -32,7 +33,17 @@ const (
 	triceInsertOnMarker         = "TRICE_INSERT_ON"
 	triceDiagnosticContextLines = 6
 	triceDiagnosticMaxLineRunes = 240
+	atomicRenameAttempts        = 20
 )
+
+// sourceEdit describes one replacement against the unchanged input text.
+// Insert and Bind collect these edits while the shared parser makes its normal
+// ID decisions, then apply all replacements in one linear output pass.
+type sourceEdit struct {
+	start       int
+	end         int
+	replacement string
+}
 
 // maskTriceInsertDisabledRegions blanks source regions between TRICE_INSERT_OFF
 // and TRICE_INSERT_ON markers while preserving byte offsets and line numbers.
@@ -136,55 +147,21 @@ func isCIdentifierByte(b byte) bool {
 
 // findClosingParentis returns the index of the closing parenthesis ')' that matches
 // an assumed opening parenthesis before the given startAt index in the string s.
-// It skips parentheses that appear inside double-quoted strings and correctly handles
-// escaped quotes (e.g., \" within a string literal).
+// C strings, character literals and comments can contain parentheses that must
+// not terminate an inserted CE call or change its apparent argument nesting.
 func findClosingParentis(s string, startAt int) int {
-	// Assumes an opening parenthesis exists somewhere before s[startAt],
-	inStr, esc, count := false, false, 1
-
-	for i := startAt; i < len(s); i++ {
-		switch c := s[i]; {
-		case esc:
-			esc = false
-		case c == '\\':
-			esc = true
-		case c == '"':
-			inStr = !inStr
-		case !inStr && c == '(':
-			count++
-		case !inStr && c == ')':
-			count--
-			if count == 0 {
-				return i
-			}
-		}
-	}
-	return -1
+	return contextClosingParen(s, startAt)
 }
 
 func resolveTriceAlias(t *TriceFmt) {
-	isAlias := slices.Contains(TriceAliases, t.Type)
-	isSAlias := slices.Contains(TriceSAliases, t.Type)
-
-	if isAlias && isSAlias {
-		isSAlias = false
-		// The same alias registered for trice() and triceS(). Let's analyze the last letter
-		if len(t.Type) > 0 {
-			last := t.Type[len(t.Type)-1]
-			if last == 's' || last == 'S' {
-				isAlias = false
-				isSAlias = true
-			}
-		}
-	}
-
-	if isAlias {
+	t.Alias = ""
+	if definition := aliasDefinitions[t.Type]; definition != nil {
+		definition.used.Store(true)
 		t.Alias = t.Type
-		// QUESTION: What can be an easy way to map aliases to a variety of triceX_Y?
 		t.Type = "trice"
-	} else if isSAlias {
-		t.Alias = t.Type
-		t.Type = "triceS"
+		if definition.stringPayload {
+			t.Type = "triceS"
+		}
 	}
 }
 
@@ -200,14 +177,20 @@ func CompactSrcs() {
 	Srcs = slices.Compact(Srcs)
 }
 
-func ProcessAliases() {
+func ProcessAliases() error {
+	if err := prepareAliasDefinitions(); err != nil {
+		return err
+	}
 	suffix := `\b` // Word boundary after macro name
 
 	// Core TRICE pattern (without closing \b)
-	baseTricePattern := `(?i)\bTRICE(?:0|_0|Assert\w*|(?:8|16|32|64)*(?:_*[0-9SNBF]*)*)`
+	baseTricePattern := `(?i:\bTRICE(?:0|_0|Assert\w*|(?:8|16|32|64)*(?:_*[0-9SNBFC]*)*))`
 
 	// Combine static and dynamic aliases
-	merged := append(TriceAliases, TriceSAliases...)
+	merged := make([]string, 0, len(aliasDefinitions))
+	for name := range aliasDefinitions {
+		merged = append(merged, name)
+	}
 
 	// Escape dynamic macros and sort longest first
 	var escapedExtras []string
@@ -217,6 +200,9 @@ func ProcessAliases() {
 		}
 	}
 	sort.SliceStable(escapedExtras, func(i, j int) bool {
+		if len(escapedExtras[i]) == len(escapedExtras[j]) {
+			return escapedExtras[i] < escapedExtras[j]
+		}
 		return len(escapedExtras[i]) > len(escapedExtras[j])
 	})
 
@@ -233,6 +219,7 @@ func ProcessAliases() {
 
 	// Partial matcher for the start of any TRICE-style or aliaS macro call
 	matchAnyTriceStart = regexp.MustCompile(finalMacroPattern + `\s*\(`)
+	return nil
 }
 
 // fileExists returns true, if path exits.
@@ -340,7 +327,58 @@ func writeAndReplaceFile(fSys afero.Fs, f afero.File, temp, name string, data []
 	if err = fSys.Chmod(temp, perm); err != nil {
 		return err
 	}
-	return fSys.Rename(temp, name)
+	return renameWithRetry(fSys, temp, name)
+}
+
+// renameWithRetry renames oldpath to newpath and retries transient rename
+// failures. This is mainly needed on Windows, where virus scanners, indexers,
+// editors, or file watchers can briefly hold the destination file and make an
+// otherwise valid atomic replacement fail with "Access is denied" or a sharing
+// violation.
+func renameWithRetry(fSys afero.Fs, oldpath, newpath string) error {
+	var err error
+
+	for attempt := 0; attempt < atomicRenameAttempts; attempt++ {
+		err = fSys.Rename(oldpath, newpath)
+		if err == nil {
+			return nil
+		}
+
+		if !isRetryableRenameError(err) || attempt == atomicRenameAttempts-1 {
+			return fmt.Errorf("rename %s to %s failed after %d attempt(s): %w", oldpath, newpath, attempt+1, err)
+		}
+
+		// Small linear backoff: 10 ms, 20 ms, 30 ms, ...
+		// Total worst-case wait is about 1.9 s for 20 attempts.
+		time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+	}
+
+	return err // Unreachable, but keeps the compiler and future edits happy.
+}
+
+// isRetryableRenameError identifies errors that can plausibly be caused by a
+// transient file lock during atomic replacement.
+//
+// os.ErrPermission catches the common "Access is denied" case. On Windows,
+// ERROR_ACCESS_DENIED (5) and ERROR_SHARING_VIOLATION (32) can occur when
+// another process briefly holds the destination file.
+func isRetryableRenameError(err error) bool {
+	if err == nil {
+		return false
+	}
+
+	if errors.Is(err, os.ErrPermission) {
+		return true
+	}
+
+	if runtime.GOOS == "windows" {
+		var errno syscall.Errno
+		if errors.As(err, &errno) {
+			return errno == syscall.Errno(5) || errno == syscall.Errno(32)
+		}
+	}
+
+	return false
 }
 
 // CopyFileWithMTime atomically copies src to dst and sets dst mtime to src mtime.
@@ -382,6 +420,9 @@ func (p *idData) join(err error) {
 }
 
 func triceTypeCategory(typeName string) string {
+	if abcTypeInfo(typeName).isABC {
+		return "C"
+	}
 	upper := strings.ToUpper(typeName)
 	if strings.Contains(upper, "ASSERT") {
 		return "Assert"
@@ -408,6 +449,10 @@ func validateTriceFormatSpecifierKinds(t TriceFmt, specs []fmtspec.Spec) error {
 	case "S", "N":
 		if len(specs) == 1 && !isTriceStringFormatSpecifier(specs[0]) {
 			return fmt.Errorf("%v should use a string format specifier", t)
+		}
+	case "C":
+		if len(specs) != 0 {
+			return fmt.Errorf("%v should use a command name without format specifiers", t)
 		}
 	default:
 		if hasFormatSpecifierKind(specs, fmtspec.KindString) {
@@ -495,6 +540,10 @@ func isTopLevelCall(expr, name string) bool {
 // rest starts immediately after the trice format string and can be very long (the remaining file context),
 // but we check only until the trice end and return nil if the evaluation is ok.
 func evaluateTriceParameterCount(t TriceFmt, line int, rest string) (err error) {
+	t, err = PayloadFormat(t)
+	if err != nil {
+		return err
+	}
 	specs := formatSpecifierSpecs(t.Strg)
 	fsc := len(specs)
 	// At this stage we know the end of the format string (start of rest)
@@ -550,6 +599,24 @@ func evaluateTriceParameterCount(t TriceFmt, line int, rest string) (err error) 
 		if cnt != 2 {
 			return fmt.Errorf("line %d %v should have exactly two parameters and not %d", line, t, cnt)
 		}
+	case "C":
+		if err := validateTriceFormatSpecifierKinds(t, specs); err != nil {
+			return fmt.Errorf("line %d %w", line, err)
+		}
+		info := abcTypeInfo(t.Type)
+		if !info.isABC {
+			return fmt.Errorf("line %d %v is not a valid ABC macro type", line, t)
+		}
+		want := 0
+		if info.bitWidth != 0 {
+			want = 2
+		}
+		if info.stampBits != 0 {
+			want++
+		}
+		if cnt != want {
+			return fmt.Errorf("line %d %v should have exactly %d ABC parameter(s) after the format string and not %d", line, t, want, cnt)
+		}
 	default:
 		if category == "Assert" { // matches triceAssert*
 			if fsc != 0 || cnt < 1 {
@@ -576,16 +643,13 @@ func evaluateTriceParameterCount(t TriceFmt, line int, rest string) (err error) 
 	return
 }
 
-// countColonsUntilClosingBracket parses s until the first closing bracket
-// and determines the number of colons.
-// If there is in rest a starting string, all until the string end is ignored.
-// If there is in rest a opening bracket, all until the next matching closing bracket is ignored.
-func countColonsUntilClosingBracket(rest string) (count int, e error) {
-	args, err := splitTriceParametersUntilClosingBracket(rest)
-	return len(args), err
-}
-
 func splitTriceParametersUntilClosingBracket(rest string) (args []string, err error) {
+	// Inserted CE expressions and preserved original arguments may contain C
+	// comments. Mask only this call so comment commas/parentheses are inert and
+	// repeated scans do not allocate copies of the remaining source file.
+	if close := contextClosingParen(rest, 0); close >= 0 && strings.Contains(rest[:close+1], "/") {
+		rest = stripCComments(rest[:close+1])
+	}
 	start := -1
 	depth := 0
 	inString := false
@@ -707,8 +771,11 @@ func shortenDiagnosticLine(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + " ..."
 }
 
-// writeID inserts id into s according to loc information and returns the result together with the changed len.
-func writeID(s string, offset int, loc []int, t TriceFmt, id TriceID) (result string, delta int) {
+// idSourceEdit creates the source replacement needed to write one ID. Offset
+// and loc refer to the unchanged input, which lets callers defer all copying
+// until every parser-derived edit is known.
+func idSourceEdit(s string, offset int, loc []int, t TriceFmt, id TriceID) sourceEdit {
+	t, _ = PayloadFormat(t)
 	gap := ""
 	if SpaceInsideParenthesis {
 		gap = " "
@@ -731,14 +798,60 @@ func writeID(s string, offset int, loc []int, t TriceFmt, id TriceID) (result st
 		}
 	}
 	idName += gap
-	first := s[:offset+loc[2]]                      // first is the not touched s part before the replacement space.
-	idSiz := loc[5] - loc[2]                        // idSiz is the size of the replaced ID space inside the source code.
-	last := s[offset+loc[5]:]                       // last is the not touched s part after the replacement space.
 	prefix := keptOpeningWhitespace(s, offset, loc) // prefix preserves user whitespace after the opening parenthesis.
 	idIns := prefix + idName + strconv.Itoa(int(id)) + gap + "), "
-	result = first + idIns + last //
-	delta = len(idIns) - idSiz    // delta is the offset change.
-	return
+	return sourceEdit{start: offset + loc[2], end: offset + loc[5], replacement: idIns}
+}
+
+// applySourceEdits validates sorted, non-overlapping replacements and applies
+// them with one allocation. Returning an error keeps an internal offset defect
+// transactional instead of producing a partially transformed source string.
+func applySourceEdits(source string, edits []sourceEdit) (string, error) {
+	if len(edits) == 0 {
+		return source, nil
+	}
+
+	finalSize := len(source)
+	previousEnd := 0
+	for index, edit := range edits {
+		if edit.start < 0 || edit.end < edit.start || edit.end > len(source) {
+			return "", fmt.Errorf("source edit %d has invalid range [%d:%d] for %d bytes", index, edit.start, edit.end, len(source))
+		}
+		if edit.start < previousEnd {
+			return "", fmt.Errorf("source edit %d overlaps the previous edit at byte %d", index, edit.start)
+		}
+		finalSize += len(edit.replacement) - (edit.end - edit.start)
+		previousEnd = edit.end
+	}
+	if finalSize < 0 {
+		return "", errors.New("source edits produced an invalid negative output size")
+	}
+
+	var result strings.Builder
+	result.Grow(finalSize)
+	previousEnd = 0
+	for _, edit := range edits {
+		result.WriteString(source[previousEnd:edit.start])
+		result.WriteString(edit.replacement)
+		previousEnd = edit.end
+	}
+	result.WriteString(source[previousEnd:])
+	return result.String(), nil
+}
+
+// writeID inserts id into s according to loc information and returns the result together with the changed len.
+// It remains the single-edit compatibility helper for Clean, Zero, and focused tests.
+func writeID(s string, offset int, loc []int, t TriceFmt, id TriceID) (result string, delta int) {
+	edit := idSourceEdit(s, offset, loc, t, id)
+	result, err := applySourceEdits(s, []sourceEdit{edit})
+	if err != nil {
+		// Parser-derived locations were historically trusted by direct slicing
+		// in this helper. Preserve that invariant while making its violation
+		// explicit for developers.
+		panic(err)
+	}
+	delta = len(edit.replacement) - (edit.end - edit.start)
+	return result, delta
 }
 
 func keptOpeningWhitespace(s string, offset int, loc []int) string {
@@ -756,6 +869,7 @@ func keptOpeningWhitespace(s string, offset int, loc []int) string {
 
 // cleanID inserts id 0 into s or removes ID statement according to loc information and returns the result together with the changed len.
 func cleanID(s string, offset int, loc []int, t TriceFmt) (result string, delta int) {
+	t, _ = PayloadFormat(t)
 	// code is similar to writeiD code for clarity.
 	if t.Type[2] == 'I' { // Upper case letter (s.th. like TRICE*...), we set id just to 0.
 		return writeID(s, offset, loc, t, 0)
@@ -808,7 +922,7 @@ var stringLiterals bufio.SplitFunc = func(data []byte, atEOF bool) (advance int,
 	return start, nil, nil
 }
 
-// matchStringLiteral returns a two-element slice of integers defining the location of the leftmost match in s of the matchFmtString regular expression.
+// matchStringLiteral returns a two-element slice identifying the first C string literal in the input.
 // The match itself is at s[loc[0]:loc[1]]. A return value of nil indicates no match.
 // If the format string contains `\"` elements, the found sub strings are concatenated to the returned result.
 func matchStringLiteral(input string) (loc []int) {

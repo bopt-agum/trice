@@ -5,6 +5,7 @@ package id
 // source tree management
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"log"
@@ -24,8 +25,18 @@ type idData struct {
 	idToLocRef     TriceIDLookUpLI // idToLocRef is the trice ID location information as reference generated from li.json (if exists) at the begin of SubCmdIdInsert and is not modified at all. At the end of SubCmdIdInsert a new li.json is generated from itemToId.
 	idToLocNew     TriceIDLookUpLI // idToLocNew is the trice ID location information generated during insertTriceIDs. At the end of SubCmdIdInsert a new li.json is generated from idToLocRef + idToLocNew.
 	idInitialCount int             // idInitialCount is the initial used ID count.
-	TagList        []TagEntry      // IDSpace contains the tag specific unused IDs.
-	err            error
+	liNeedsRewrite bool            // liNeedsRewrite removes obsolete schema fields even when no source locations changed.
+	// preparedInsert holds final source bytes for the current deterministic insert pass.
+	preparedInsert map[string][]byte
+	// sourceBuildTags retains pre-CE policy by source ordinal for one private
+	// Insert/Clean transaction. It is never serialized or used as a TIL key.
+	sourceBuildTags map[string][]string
+	// reservedIDs protects locations outside the current writable source scope.
+	reservedIDs map[TriceID]bool
+	// sourceFS proves native case aliases without changing stored reference data.
+	sourceFS afero.Fs
+	TagList  []TagEntry // IDSpace contains the tag specific unused IDs.
+	err      error
 }
 
 // TagEntry is a Trice tag specific ID space, specified with the -IDTag CLI switch.
@@ -35,6 +46,58 @@ type TagEntry struct {
 	min     TriceID   // Min is the smallest allowed trice tag specific ID.
 	max     TriceID   // Max is the biggest allowed trice tag specific ID.
 	iDSpace []TriceID // idSpace is the to tag assigned ID space.
+}
+
+// idAllowedForTrice reports whether an ID belongs to the current common or
+// tag-specific policy range for a format. Historical TIL entries are checked
+// with this predicate before they can be reused by insert or bind.
+func (p *idData) idAllowedForTrice(id TriceID, t TriceFmt, originalTag ...string) bool {
+	tagName := triceTag(t)
+	if len(originalTag) > 0 {
+		tagName = originalTag[0]
+	}
+	canonical, _ := emitter.FindTagName(tagName)
+	for _, entry := range p.TagList {
+		if entry.tagName == canonical {
+			return entry.min <= id && id <= entry.max
+		}
+	}
+	return Min <= id && id <= Max
+}
+
+// reportHistoricalPolicyViolations reports TIL entries outside the current
+// policy once per command. Map iteration is normalized by selecting the
+// smallest offending ID, so verbose output remains reproducible.
+func (p *idData) reportHistoricalPolicyViolations(w io.Writer) {
+	if !Verbose {
+		return
+	}
+	count := 0
+	var exampleID TriceID
+	var example TriceFmt
+	for id, t := range p.idToTrice {
+		if p.idAllowedForTrice(id, t) {
+			continue
+		}
+		count++
+		if exampleID == 0 || id < exampleID {
+			exampleID = id
+			example = t
+		}
+	}
+	if count == 0 {
+		return
+	}
+	tagName := triceTag(example)
+	canonical, _ := emitter.FindTagName(tagName)
+	min, max := Min, Max
+	for _, entry := range p.TagList {
+		if entry.tagName == canonical {
+			min, max = entry.min, entry.max
+			break
+		}
+	}
+	fmt.Fprintf(w, "WARNING: %d historical ID(s) in %s violate the current ID policy; example ID %d (tag %q), expected range %d..%d.\n", count, FnJSON, exampleID, tagName, min, max)
 }
 
 // IDIsPartOfIDSpace returns true if ID is existent inside p.IDSpace.
@@ -72,6 +135,9 @@ func (p *idData) removeIDFromIDSpace(id TriceID) {
 
 // triceTag returns the trice tag, if any, or an empty string.
 func triceTag(t TriceFmt) string { // t.Strg contains the Trice tag information: string until the first colon matches a string in emitter.tags.
+	if event := ResolveAliasEvent(t); event.Alias {
+		return event.Tag
+	}
 	before, _, ok := strings.Cut(t.Strg, ":")
 	if !ok {
 		return ""
@@ -81,8 +147,11 @@ func triceTag(t TriceFmt) string { // t.Strg contains the Trice tag information:
 
 // newID returns a new, so far unused trice ID for usage.
 // The global variable SearchMethod controls the way a new ID is selected.
-func (p *idData) newID(t TriceFmt) (id TriceID) {
+func (p *idData) newID(t TriceFmt, originalTag ...string) (id TriceID) {
 	name := triceTag(t)
+	if len(originalTag) > 0 {
+		name = originalTag[0]
+	}
 	tag, _ := emitter.FindTagName(name)
 common:
 	for i := range p.TagList {
@@ -124,13 +193,38 @@ func (p *idData) GetIDStateFromJSONFiles(w io.Writer, fSys *afero.Afero) {
 	p.idInitialCount = len(p.idToTrice)
 	p.idToLocRef = NewLutLI(w, fSys, LIFnJSON) // for reference lookup
 	p.idToLocNew = make(TriceIDLookUpLI, 4000) // for new li.json
+	p.liNeedsRewrite = locationInformationNeedsRewrite(fSys)
+}
+
+// locationInformationNeedsRewrite detects the obsolete Issue 708 Path field.
+func locationInformationNeedsRewrite(fSys *afero.Afero) bool {
+	if LIFnJSON == "off" || LIFnJSON == "none" {
+		return false
+	}
+	content, err := fSys.ReadFile(LIFnJSON)
+	if err != nil {
+		return false
+	}
+	return bytes.Contains(content, []byte(`"Path"`))
 }
 
 // PreProcessing reads til.json and li.json and converts the data for processing.
 // Also the ID space for new trice IDs is created.
 func (p *idData) PreProcessing(w io.Writer, fSys *afero.Afero) {
-
+	p.sourceFS = fSys.Fs
 	p.GetIDStateFromJSONFiles(w, fSys)
+
+	// Rebuild all free-ID slices for every command invocation. Tag-specific
+	// ranges survive from option evaluation, while the common range and stale
+	// allocation state from an earlier in-process command are discarded.
+	tagRanges := p.TagList[:0]
+	for _, entry := range p.TagList {
+		if entry.tagName != "" {
+			entry.iDSpace = nil
+			tagRanges = append(tagRanges, entry)
+		}
+	}
+	p.TagList = tagRanges
 
 	var common TagEntry
 
@@ -139,6 +233,7 @@ func (p *idData) PreProcessing(w io.Writer, fSys *afero.Afero) {
 	common.max = Max
 
 	p.TagList = append(p.TagList, common)
+	p.reportHistoricalPolicyViolations(w)
 
 	for i := range p.TagList {
 		e := &(p.TagList[i]) // get list entry address
@@ -187,7 +282,7 @@ func (p *idData) postProcessing(w io.Writer, fSys *afero.Afero) error {
 	}
 
 	// li.json
-	if len(p.idToLocNew) > 0 { // Renew li.json only if there are some data.
+	if len(p.idToLocNew) > 0 || (p.liNeedsRewrite && !DryRun) {
 		// extend li.json
 		for k, v := range p.idToLocNew {
 			p.idToLocRef[k] = v
@@ -228,24 +323,30 @@ func (p *idData) cmdSwitchTriceIDs(w io.Writer, fSys *afero.Afero, action ant.Pr
 }
 
 // EvaluateIDRangeStrings reads the -IDRange strings and fills the IDData.IDSpace accordingly.
-// Each tag (like "err:") is allowed to occur only once, so a "e:" will fail after "err" was applied.
+// Each tag group is allowed to occur only once, so "ERROR:" fails after "err" was applied.
 // IDRanges are not allowed to overlap.
 func EvaluateIDRangeStrings() error {
+	// Trice IDs occupy the lower 14 bits of the encoded ID word.
+	const highestTriceID = 16383
+
 	var (
 		tis    *TagEntry
 		mi, ma int
 		err    error
 	)
+	// Validate into a copy so one valid rule cannot leave partial state behind
+	// when a later rule is malformed.
+	tagList := append([]TagEntry(nil), IDData.TagList...)
 	// Interpret supplied IDRange string.
 	for _, x := range IDRange {
 		tis = new(TagEntry)
 		name, mima, found := strings.Cut(x, ":")
 		if !found {
-			continue
+			return fmt.Errorf("invalid syntax in %s - expecting \"TagName:number,number\"", x)
 		}
 		min, max, ok := strings.Cut(mima, ",")
-		if !ok {
-			goto returnErr
+		if !ok || name == "" || min == "" || max == "" {
+			return fmt.Errorf("invalid syntax in %s - expecting \"TagName:number,number\"", x)
 		}
 		mi, err = strconv.Atoi(min)
 		if err != nil {
@@ -257,23 +358,21 @@ func EvaluateIDRangeStrings() error {
 			goto returnErr
 		}
 		tis.max = TriceID(ma)
+		if mi < 1 || ma > highestTriceID {
+			return fmt.Errorf("invalid -IDRange %q: IDs must satisfy 1 <= Min <= Max <= %d", x, highestTriceID)
+		}
 		if mi > ma {
-			return fmt.Errorf("the with -IDRange applied ID range is inval Min(%d) > Max(%d)", mi, ma)
+			return fmt.Errorf("invalid -IDRange %q: Min(%d) > Max(%d)", x, mi, ma)
 		}
-		// Find tis.TagName.
-		for _, t := range emitter.Tags {
-			for _, tn := range t.Names {
-				if tn == name {
-					tis.tagName = t.Names[0] // take the first tag name as reference.
-					goto next
-				}
-			}
+		// Use the same recognition rule as source callsites: built-in aliases
+		// ignore case, while independently registered user tags remain exact.
+		tis.tagName, err = emitter.FindTagName(name)
+		if err != nil {
+			return fmt.Errorf("the with -IDRange applied name %s is unknown. Please check var Tags inside trice/internal/emitter/lineTransformerANSI.go for options", name)
 		}
-		return fmt.Errorf("the with -IDRange applied name %s is unknown. Please check var Tags inside trice/internal/emitter/lineTransformerANSI.go for options", name)
-	next:
 		// Check for single name range assignment.
-		for i := range IDData.TagList {
-			e := &(IDData.TagList[i]) // get list entry address
+		for i := range tagList {
+			e := &(tagList[i]) // get list entry address
 			if e.tagName == tis.tagName {
 				return fmt.Errorf("tagName %s has already an assigned ID range. Please check your command line", tis.tagName)
 			}
@@ -282,8 +381,8 @@ func EvaluateIDRangeStrings() error {
 		if !(Max < tis.min || tis.max < Min) {
 			return fmt.Errorf("overlapping ID ranges for %s (Min %d, Max %d) and default (Min %d, Max %d)", tis.tagName, tis.min, tis.max, Min, Max)
 		}
-		for i := range IDData.TagList {
-			e := &(IDData.TagList[i]) // get list entry address
+		for i := range tagList {
+			e := &(tagList[i]) // get list entry address
 			if e.tagName == tis.tagName {
 				return fmt.Errorf("tagName %s has already an assigned ID range. Please check your command line", tis.tagName)
 			}
@@ -301,11 +400,12 @@ func EvaluateIDRangeStrings() error {
 		// for iD := tis.min; iD <= tis.max; iD++ {
 		// 	tis.iDSpace = append(tis.iDSpace, iD)
 		// }
-		IDData.TagList = append(IDData.TagList, *tis)
+		tagList = append(tagList, *tis)
 		continue
 
 	returnErr:
 		return fmt.Errorf("invalid syntax in %s - expecting \"TagName:number,number\"", x)
 	}
+	IDData.TagList = tagList
 	return nil
 }

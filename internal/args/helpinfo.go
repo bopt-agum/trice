@@ -28,6 +28,7 @@ func scHelp(w io.Writer) error {
 		{allHelp || shutdownHelp, shutdownInfo},
 		{allHelp || versionHelp, versionInfo},
 		{allHelp || insertIDsHelp, insertIDsInfo},
+		{allHelp || bindIDsHelp, bindIDsInfo},
 		{allHelp || cleanIDsHelp, cleanIDsInfo},
 	}
 	for _, z := range x {
@@ -55,7 +56,8 @@ func helpInfo(w io.Writer) error {
 #	"trice h" will print this help text as a whole.
 #	Example 'trice h': Print short help.
 #	Example 'trice h -all': Print all help.
-#	Example 'trice h -log': Print log help.`)
+#	Example 'trice h -log': Print log help.
+Option names with more than one character ignore case; one-character names remain case-sensitive. Subcommands keep their exact spelling. Values retain their own rules; registered tag names ignore case. Use -utag to register tags.`)
 	fsScHelp.SetOutput(w)
 	fsScHelp.PrintDefaults()
 	return e
@@ -65,7 +67,8 @@ func logInfo(w io.Writer) error {
 	_, e := fmt.Fprintln(w, `sub-command 'l|log': For displaying trice logs coming from port. With "trice log" the trice tool display mode is activated.
 #	Example: 'trice l -p COM15 -baud 38400': Display trice log messages from serial port COM15
 #	Example: 'trice l': Display flexL data format trice log messages from default source J-LINK over Segger RTT protocol.
-#	Example: 'trice l -port ST-LINK -v -s': Shows verbose version information and also the received raw bytes.`)
+#	Example: 'trice l -port ST-LINK -v -s': Shows verbose version information and also the received raw bytes.
+Option names with more than one character ignore case; one-character names remain case-sensitive. Values retain their own rules; registered tag names ignore case. Use -utag to register tags.`)
 	fsScLog.SetOutput(w)
 	fsScLog.PrintDefaults()
 	return e
@@ -113,6 +116,17 @@ func insertIDsInfo(w io.Writer) error {
 #	Example: 'trice i -src ../A -src ../../B': Parse ../A and ../../B with all subdirectories for TRICE IDs to update and adjusts til.json`)
 	fsScInsert.SetOutput(w)
 	fsScInsert.PrintDefaults()
+	return e
+}
+
+func bindIDsInfo(w io.Writer) error {
+	_, e := fmt.Fprintln(w, `sub-command 'b|bind': Generate stable Trice ID sidecars while keeping bind-owned source calls ID-free.
+#	"trice bind" scans C/C++ source and headers, updates til.json and li.json with insert-compatible semantics,
+#	adds a file-local sidecar include where it is safe, and writes generated headers below -genDir.
+#	Insert-owned files remain unchanged; mixed explicit and bind-style sites in one file are rejected.
+#	Example: 'trice bind -src ./src -genDir ./generated'`)
+	fsScBind.SetOutput(w)
+	fsScBind.PrintDefaults()
 	return e
 }
 

@@ -1,4 +1,5 @@
-#!/bin/bash
-
-source ../../scripts/_setup_build_environment.sh
-make $MAKE_JOBS
+#!/bin/sh
+# Build the uninstrumented STM32F030 firmware; no flashing is performed.
+set -e
+cd "$(dirname "$0")"
+make "$@"

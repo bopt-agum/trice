@@ -171,7 +171,7 @@ func TestNewIDUnknownMethod(t *testing.T) {
 	assert.Equal(t, TriceID(0), ilu.newID(&bytes.Buffer{}, 10, 20, "mystery"))
 }
 
-// TestLutLocationInfoFromFile verifies the expected behavior.
+// TestLutLocationInfoFromFile verifies the File-only schema and ignores obsolete fields.
 func TestLutLocationInfoFromFile(t *testing.T) {
 	defer Setup(t)()
 
@@ -179,14 +179,20 @@ func TestLutLocationInfoFromFile(t *testing.T) {
 	"17": {
 		"File": "demo.c",
 		"Line": 42
+	},
+	"18": {
+		"File": "main.c",
+		"Path": "src/main.c",
+		"Line": 7
 	}
 }`
 	require.NoError(t, FSys.WriteFile(LIFnJSON, []byte(liJSON), 0o777))
 
 	li := NewLutLI(&bytes.Buffer{}, FSys, LIFnJSON)
-	require.Len(t, li, 1)
+	require.Len(t, li, 2)
 	assert.Equal(t, "demo.c", li[17].File)
 	assert.Equal(t, 42, li[17].Line)
+	assert.Equal(t, "main.c", li[18].File)
 }
 
 // TestLutFileTransferMemMap verifies the expected behavior.
@@ -204,8 +210,9 @@ func TestLutFileTransferMemMap(t *testing.T) {
 func TestResolveTriceAlias(t *testing.T) {
 	defer Setup(t)()
 
-	TriceAliases = ArrayFlag{"LogX", "MixS"}
-	TriceSAliases = ArrayFlag{"PrintS", "MixS"}
+	TriceAliases = ArrayFlag{"LogX"}
+	TriceSAliases = ArrayFlag{"PrintS"}
+	require.NoError(t, ProcessAliases())
 
 	alias := TriceFmt{Type: "LogX"}
 	resolveTriceAlias(&alias)
@@ -217,10 +224,9 @@ func TestResolveTriceAlias(t *testing.T) {
 	assert.Equal(t, "triceS", sAlias.Type)
 	assert.Equal(t, "PrintS", sAlias.Alias)
 
-	shared := TriceFmt{Type: "MixS"}
-	resolveTriceAlias(&shared)
-	assert.Equal(t, "triceS", shared.Type)
-	assert.Equal(t, "MixS", shared.Alias)
+	TriceAliases = append(TriceAliases, "MixS")
+	TriceSAliases = append(TriceSAliases, "MixS")
+	assert.ErrorContains(t, ProcessAliases(), "both -alias and -salias")
 }
 
 // TestIDSpaceHelpers verifies the expected behavior.
@@ -235,13 +241,13 @@ func TestIDSpaceHelpers(t *testing.T) {
 	assert.False(t, IDData.IDIsPartOfIDSpace(999))
 
 	IDData.TagList = nil
-	IDRange = ArrayFlag{"e:100,102"}
+	IDRange = ArrayFlag{"err:100,102"}
 	Min = 10
 	Max = 12
 	require.NoError(t, EvaluateIDRangeStrings())
 	require.Len(t, IDData.TagList, 1)
 
 	IDData.TagList = nil
-	IDRange = ArrayFlag{"e:100,102", "err:101,103"}
+	IDRange = ArrayFlag{"err:100,102", "ERROR:101,103"}
 	assert.Error(t, EvaluateIDRangeStrings())
 }

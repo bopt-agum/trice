@@ -1,20 +1,20 @@
 /* USER CODE BEGIN Header */
 /**
-  ******************************************************************************
-  * @file    stm32f0xx_it.c
-  * @brief   Interrupt Service Routines.
-  ******************************************************************************
-  * @attention
-  *
-  * Copyright (c) 2024 STMicroelectronics.
-  * All rights reserved.
-  *
-  * This software is licensed under terms that can be found in the LICENSE file
-  * in the root directory of this software component.
-  * If no LICENSE file comes with this software, it is provided AS-IS.
-  *
-  ******************************************************************************
-  */
+ ******************************************************************************
+ * @file    stm32f0xx_it.c
+ * @brief   Interrupt Service Routines.
+ ******************************************************************************
+ * @attention
+ *
+ * Copyright (c) 2024 STMicroelectronics.
+ * All rights reserved.
+ *
+ * This software is licensed under terms that can be found in the LICENSE file
+ * in the root directory of this software component.
+ * If no LICENSE file comes with this software, it is provided AS-IS.
+ *
+ ******************************************************************************
+ */
 /* USER CODE END Header */
 
 /* Includes ------------------------------------------------------------------*/
@@ -24,6 +24,7 @@
 /* USER CODE BEGIN Includes */
 #include "trice.h"
 #include <stdint.h>
+#include "trice_sidecar_stm32f0xx_it_c_0ECAFE54F6AA9E8D.h" // trice-bind: keep as last include before this file's Trice calls
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -69,74 +70,68 @@ uint32_t ms32 = 0;
 /*           Cortex-M0 Processor Interruption and Exception Handlers          */
 /******************************************************************************/
 /**
-  * @brief This function handles Non maskable interrupt.
-  */
-void NMI_Handler(void)
-{
-  /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
+ * @brief This function handles Non maskable interrupt.
+ */
+void NMI_Handler(void) {
+	/* USER CODE BEGIN NonMaskableInt_IRQn 0 */
 
-  /* USER CODE END NonMaskableInt_IRQn 0 */
-  /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
-   while (1)
-  {
-  }
-  /* USER CODE END NonMaskableInt_IRQn 1 */
+	/* USER CODE END NonMaskableInt_IRQn 0 */
+	/* USER CODE BEGIN NonMaskableInt_IRQn 1 */
+	while (1) {
+	}
+	/* USER CODE END NonMaskableInt_IRQn 1 */
 }
 
 /**
-  * @brief This function handles Hard fault interrupt.
-  */
-void HardFault_Handler(void)
-{
-  /* USER CODE BEGIN HardFault_IRQn 0 */
+ * @brief This function handles Hard fault interrupt.
+ */
+void HardFault_Handler(void) {
+	/* USER CODE BEGIN HardFault_IRQn 0 */
 
-  /* USER CODE END HardFault_IRQn 0 */
-  while (1)
-  {
-    /* USER CODE BEGIN W1_HardFault_IRQn 0 */
-    /* USER CODE END W1_HardFault_IRQn 0 */
-  }
+	/* USER CODE END HardFault_IRQn 0 */
+	while (1) {
+		/* USER CODE BEGIN W1_HardFault_IRQn 0 */
+		/* USER CODE END W1_HardFault_IRQn 0 */
+	}
 }
 
 /**
-  * @brief This function handles System service call via SWI instruction.
-  */
-void SVC_Handler(void)
-{
-  /* USER CODE BEGIN SVC_IRQn 0 */
+ * @brief This function handles System service call via SWI instruction.
+ */
+void SVC_Handler(void) {
+	/* USER CODE BEGIN SVC_IRQn 0 */
 
-  /* USER CODE END SVC_IRQn 0 */
-  /* USER CODE BEGIN SVC_IRQn 1 */
+	/* USER CODE END SVC_IRQn 0 */
+	/* USER CODE BEGIN SVC_IRQn 1 */
 
-  /* USER CODE END SVC_IRQn 1 */
+	/* USER CODE END SVC_IRQn 1 */
 }
 
 /**
-  * @brief This function handles Pendable request for system service.
-  */
-void PendSV_Handler(void)
-{
-  /* USER CODE BEGIN PendSV_IRQn 0 */
+ * @brief This function handles Pendable request for system service.
+ */
+void PendSV_Handler(void) {
+	/* USER CODE BEGIN PendSV_IRQn 0 */
 
-  /* USER CODE END PendSV_IRQn 0 */
-  /* USER CODE BEGIN PendSV_IRQn 1 */
+	/* USER CODE END PendSV_IRQn 0 */
+	/* USER CODE BEGIN PendSV_IRQn 1 */
 
-  /* USER CODE END PendSV_IRQn 1 */
+	/* USER CODE END PendSV_IRQn 1 */
 }
 
 /**
-  * @brief This function handles System tick timer.
-  */
-void SysTick_Handler(void)
-{
-  /* USER CODE BEGIN SysTick_IRQn 0 */
+ * @brief This function handles System tick timer.
+ */
+void SysTick_Handler(void) {
+	/* USER CODE BEGIN SysTick_IRQn 0 */
 #if !TRICE_OFF
-    ms32++;
+	ms32++;
 #endif
-  /* USER CODE END SysTick_IRQn 0 */
+	/* USER CODE END SysTick_IRQn 0 */
 
-  /* USER CODE BEGIN SysTick_IRQn 1 */
-  /* USER CODE END SysTick_IRQn 1 */
+	/* USER CODE BEGIN SysTick_IRQn 1 */
+
+	/* USER CODE END SysTick_IRQn 1 */
 }
 
 /******************************************************************************/
@@ -147,44 +142,46 @@ void SysTick_Handler(void)
 /******************************************************************************/
 
 /**
-  * @brief This function handles USART2 global interrupt.
-  */
-void USART2_IRQHandler(void)
-{
-  /* USER CODE BEGIN USART2_IRQn 0 */
-#if !TRICE_OFF && defined( TRICE_UARTA ) // only needed. if backchannel is used
-    if (LL_USART_IsActiveFlag_RXNE(TRICE_UARTA) ) { // Read Data Register Not Empty Flag 
+ * @brief This function handles USART2 global interrupt.
+ */
+void USART2_IRQHandler(void) {
+	/* USER CODE BEGIN USART2_IRQn 0 */
+#if !TRICE_OFF && defined(TRICE_UARTA)             // only needed. if backchannel is used
+	if (LL_USART_IsActiveFlag_RXNE(TRICE_UARTA)) { // Read Data Register Not Empty Flag
 
-        static char rxBuf[TRICE_COMMAND_SIZE_MAX+1]; // with terminating 0
-        static int index = 0;
-        uint8_t v;
-        if( LL_USART_IsActiveFlag_ORE(TRICE_UARTA) ){
-            TRice("WARNING:USARTq OverRun Error Flag is set!\n" );
-        }
-        v = LL_USART_ReceiveData8(TRICE_UARTA); // implicit clears the flag
-        rxBuf[index] = (char)v;
-        index += index < TRICE_COMMAND_SIZE_MAX ? 1 : 0; 
-        if( v == 0 ){ // command end
-            TRICE_S(Id(0), "rx:received command:%s\n", rxBuf );
-            strcpy(triceCommandBuffer, rxBuf );
-            triceCommandFlag = 1;
-            index = 0;
-        }
-        return;
-    }
+		static char rxBuf[TRICE_COMMAND_SIZE_MAX + 1]; // with terminating 0
+		static int index = 0;
+		uint8_t v;
+		if (LL_USART_IsActiveFlag_ORE(TRICE_UARTA)) {
+			TRice("WARNING:USARTq OverRun Error Flag is set!\n");
+		}
+		v = LL_USART_ReceiveData8(TRICE_UARTA); // implicit clears the flag
+		rxBuf[index] = (char)v;
+		index += index < TRICE_COMMAND_SIZE_MAX ? 1 : 0;
+		if (v == 0) { // command end
+			TRICE_S(Id(0), "rx:received command:%s\n", rxBuf);
+			strcpy(triceCommandBuffer, rxBuf);
+			triceCommandFlag = 1;
+			index = 0;
+		}
+		return;
+	}
+	// Keep this directive/comment boundary stable across repeated clang-format runs.
+	// clang-format off
 #endif // #if !TRICE_OFF && defined( TRICE_UARTA ) // only needed. if backchannel is used
-    // If both flags active and only one was served, the IRQHandler gets activated again.
+	// If both flags active and only one was served, the IRQHandler gets activated again.
+	// clang-format on
 
-#if !TRICE_OFF && defined( TRICE_UARTA ) && ((TRICE_BUFFER == TRICE_DOUBLE_BUFFER) || (TRICE_BUFFER == TRICE_RING_BUFFER) ) // buffered out to UARTA
-    if( LL_USART_IsActiveFlag_TXE(TRICE_UARTA) ){ // Transmit Data Register Empty Flag
-        triceServeTransmitUartA();
-        return;
-    }
+#if !TRICE_OFF && defined(TRICE_UARTA) && ((TRICE_BUFFER == TRICE_DOUBLE_BUFFER) || (TRICE_BUFFER == TRICE_RING_BUFFER)) // buffered out to UARTA
+	if (LL_USART_IsActiveFlag_TXE(TRICE_UARTA)) {                                                                        // Transmit Data Register Empty Flag
+		triceServeTransmitUartA();
+		return;
+	}
 #endif
-  /* USER CODE END USART2_IRQn 0 */
-  /* USER CODE BEGIN USART2_IRQn 1 */
+	/* USER CODE END USART2_IRQn 0 */
+	/* USER CODE BEGIN USART2_IRQn 1 */
 
-  /* USER CODE END USART2_IRQn 1 */
+	/* USER CODE END USART2_IRQn 1 */
 }
 
 /* USER CODE BEGIN 1 */

@@ -13,12 +13,14 @@ permissions:
 jobs:
   guard_activity:
     name: Guard - skip if no commits in last 24h
+    # Only unattended nightly runs use the activity shortcut.
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     outputs:
       should_run: ${{ steps.decide.outputs.should_run }}
     steps:
       - name: Checkout (for git log)
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -27,12 +29,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
-          if git show-ref --verify --quiet refs/remotes/origin/main; then
-            DEFAULT_BRANCH="origin/main"
-          else
-            DEFAULT_BRANCH="origin/master"
-          fi
+          DEFAULT_BRANCH="origin/main"
 
           COMMIT_COUNT="$(git log --since="24 hours ago" --pretty=oneline "${DEFAULT_BRANCH}" | wc -l | tr -d ' ')"
           echo "Commits in last 24h: ${COMMIT_COUNT}"
@@ -46,7 +43,8 @@ jobs:
   heavy_ci:
     name: Heavy CI (full)
     needs: guard_activity
-    if: ${{ needs.guard_activity.outputs.should_run == 'true' }}
+    # An explicit Full run must execute even when main has been idle.
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.guard_activity.outputs.should_run == 'true') }}
     uses: ./.github/workflows/trice_lib_reusable.yml
     with:
       # Full configuration sweep: 0..100

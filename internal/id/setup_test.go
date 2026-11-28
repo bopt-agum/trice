@@ -118,7 +118,10 @@ type globalDefaults struct {
 	defaultMin                        TriceID
 	defaultMax                        TriceID
 	defaultSearchMethod               string
-	defaultLIPathKind                 string
+	defaultLIRoot                     string
+	defaultLIMaxDirs                  int
+	defaultBindDir                    string
+	defaultContextEnrichment          ArrayFlag
 	defaultSrcs                       ArrayFlag
 	defaultExcludeSrcs                ArrayFlag
 	defaultTriceAliases               ArrayFlag
@@ -132,6 +135,12 @@ type globalDefaults struct {
 	defaultSkipAdditionalChecks       bool
 	defaultIDRange                    ArrayFlag
 	defaultLogging                    bool
+	defaultGenerateLogC               bool
+	defaultGenerateLogCPath           string
+	defaultGenerateOneLineJSON        bool
+	defaultGenerateBindReport         bool
+	defaultGenerateABC                string
+	defaultWriteAllColors             bool
 }
 
 func (p *globalDefaults) GetGlobalVars() {
@@ -141,7 +150,10 @@ func (p *globalDefaults) GetGlobalVars() {
 	p.defaultMin = Min
 	p.defaultMax = Max
 	p.defaultSearchMethod = SearchMethod
-	p.defaultLIPathKind = LIPathKind
+	p.defaultLIRoot = LIRoot
+	p.defaultLIMaxDirs = LIMaxDirs
+	p.defaultBindDir = BindDir
+	p.defaultContextEnrichment = ContextEnrichment
 	p.defaultSrcs = Srcs
 	p.defaultExcludeSrcs = ExcludeSrcs
 	p.defaultTriceAliases = TriceAliases
@@ -155,6 +167,12 @@ func (p *globalDefaults) GetGlobalVars() {
 	p.defaultSkipAdditionalChecks = SkipAdditionalChecks
 	p.defaultIDRange = IDRange
 	p.defaultLogging = Logging
+	p.defaultGenerateLogC = GenerateLogC
+	p.defaultGenerateLogCPath = GenerateLogCPath
+	p.defaultGenerateOneLineJSON = GenerateOneLineJSON
+	p.defaultGenerateBindReport = GenerateBindReport
+	p.defaultGenerateABC = GenerateABC
+	p.defaultWriteAllColors = WriteAllColors
 }
 
 // SetGlobalVars sets all global variables in a definitive state.
@@ -167,11 +185,15 @@ func (p *globalDefaults) SetGlobalVars(t *testing.T) {
 	Min = p.defaultMin
 	Max = p.defaultMax
 	SearchMethod = p.defaultSearchMethod
-	LIPathKind = p.defaultLIPathKind
+	LIRoot = p.defaultLIRoot
+	LIMaxDirs = p.defaultLIMaxDirs
+	BindDir = p.defaultBindDir
+	ContextEnrichment = p.defaultContextEnrichment
 	Srcs = p.defaultSrcs
 	ExcludeSrcs = p.defaultExcludeSrcs
 	TriceAliases = p.defaultTriceAliases
 	TriceSAliases = p.defaultTriceSAliases
+	_ = ProcessAliases()
 	ExtendMacrosWithParamCount = p.defaultExtendMacrosWithParamCount
 	DefaultTriceBitWidth = p.defaultDefaultTriceBitWidth
 	DefaultStampSize = p.defaultDefaultStampSize
@@ -181,4 +203,10 @@ func (p *globalDefaults) SetGlobalVars(t *testing.T) {
 	SkipAdditionalChecks = p.defaultSkipAdditionalChecks
 	IDRange = p.defaultIDRange
 	Logging = p.defaultLogging
+	GenerateLogC = p.defaultGenerateLogC
+	GenerateLogCPath = p.defaultGenerateLogCPath
+	GenerateOneLineJSON = p.defaultGenerateOneLineJSON
+	GenerateBindReport = p.defaultGenerateBindReport
+	GenerateABC = p.defaultGenerateABC
+	WriteAllColors = p.defaultWriteAllColors
 }

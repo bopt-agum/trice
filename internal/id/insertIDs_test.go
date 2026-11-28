@@ -59,11 +59,11 @@ func TestAliasesInsertion(t *testing.T) {
 	// create expected til.json file
 	expTil := `{
 	"993": {
-		"Type": "triceS",
+		"Type": "SAlias_WITH_MESSAGE_AND_ARGS",
 		"Strg": "` + SAliasStrgPrefix + `false, \"test message: %d\\n\"` + SAliasStrgSuffix + `"
 	},
 	"994": {
-		"Type": "triceS",
+		"Type": "SAlias_WITH_MESSAGE",
 		"Strg": "` + SAliasStrgPrefix + `false, \"test message\\n\"` + SAliasStrgSuffix + `"
 	},
 	"995": {
@@ -79,11 +79,11 @@ func TestAliasesInsertion(t *testing.T) {
 		"Strg": "some info\\n"
 	},
 	"998": {
-		"Type": "triceS",
+		"Type": "SAlias_NO_MESSAGE",
 		"Strg": "` + SAliasStrgPrefix + `42` + SAliasStrgSuffix + `"
 	},
 	"999": {
-		"Type": "trice",
+		"Type": "Alias",
 		"Strg": "Simple message: %d\\n"
 	}
 }`
@@ -123,7 +123,7 @@ func TestAliasesInsertion(t *testing.T) {
 }`
 	actLi, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	assert.Equal(t, expLi, string(actLi))
+	assertLocationJSONEqual(t, expLi, actLi)
 }
 
 // TestInsertKnownID verifies the expected behavior.
@@ -167,7 +167,7 @@ func TestInsertKnownID(t *testing.T) {
 	assert.Nil(t, FSys.WriteFile("file1.c", []byte(src1), 0777))
 
 	// action
-	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-src", "file1.c", "-IDMin", "100", "-IDMax", "999", "-IDMethod", "downward", "-til", FnJSON, "-li", LIFnJSON}))
+	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-src", "file1.c", "-IDMin", "1", "-IDMax", "999", "-IDMethod", "downward", "-til", FnJSON, "-li", LIFnJSON}))
 
 	// check modified src file1
 	expSrc1 := `
@@ -257,7 +257,7 @@ func TestInsertCopiedKnownIDGetsNewID(t *testing.T) {
 }`
 	actLI, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	assert.Equal(t, expLI, string(actLI))
+	assertLocationJSONEqual(t, expLI, actLI)
 }
 
 func TestInsertCopiedKnownIDInDifferentFileGetsNewID(t *testing.T) {
@@ -332,7 +332,7 @@ func TestInsertCopiedKnownIDInDifferentFileGetsNewID(t *testing.T) {
 }`
 	actLI, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	assert.Equal(t, expLI, string(actLI))
+	assertLocationJSONEqual(t, expLI, actLI)
 }
 
 // TestInsertKnownID2 is TestInsertKnownID extended with the alias functionality and a check for the json files.
@@ -360,18 +360,18 @@ func TestInsertKnownID2(t *testing.T) {
 }`
 	assert.Nil(t, FSys.WriteFile(LIFnJSON, []byte(exsLI), 0777))
 
-	// create existing til.json file
+	// Known alias IDs use the exact macro spelling as their stored type.
 	exsTIL := `{
 	"55": {
-		"Type": "trice",
+		"Type": "log",
 		"Strg": "msg:value=%d\\n"
 	},
 	"66": {
-		"Type": "triceS",
+		"Type": "AST",
 		"Strg": "` + SAliasStrgPrefix + `0 == 1, \"that is wrong\"` + SAliasStrgSuffix + `"
 	},
 	"77": {
-		"Type": "trice",
+		"Type": "printk",
 		"Strg": "%x"
 	}
 }`
@@ -386,7 +386,7 @@ func TestInsertKnownID2(t *testing.T) {
 	assert.Nil(t, FSys.WriteFile("file1.c", []byte(src1), 0777))
 
 	// action
-	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-alias", "log", "-alias", "printk", "-salias", "AST", "-src", "file1.c", "-IDMin", "100", "-IDMax", "999", "-IDMethod", "downward", "-til", FnJSON, "-li", LIFnJSON}))
+	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-alias", "log", "-alias", "printk", "-salias", "AST", "-src", "file1.c", "-IDMin", "1", "-IDMax", "999", "-IDMethod", "downward", "-til", FnJSON, "-li", LIFnJSON}))
 
 	// check modified src file1
 	expSrc1 := `
@@ -406,7 +406,7 @@ func TestInsertKnownID2(t *testing.T) {
 	// check li.json
 	actLI, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	assert.Equal(t, exsLI, string(actLI))
+	assertLocationJSONEqual(t, exsLI, actLI)
 
 	// cleanup
 	FSys.Remove(FnJSON)
@@ -426,7 +426,7 @@ func TestInsertExistingID_A(t *testing.T) {
 	assert.Nil(t, FSys.WriteFile(sFn1, []byte(src1), 0777))
 
 	// action
-	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-src", "folder1/file1.c", "-IDMin", "100", "-IDMax", "999", "-IDMethod", "downward", "-til", FnJSON, "-li", LIFnJSON}))
+	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-src", "folder1/file1.c", "-IDMin", "1", "-IDMax", "999", "-IDMethod", "downward", "-til", FnJSON, "-li", LIFnJSON}))
 
 	// check untouched src file1
 	actSrc1, e := FSys.ReadFile(sFn1)
@@ -452,7 +452,7 @@ func TestInsertExistingID_A(t *testing.T) {
 }`
 	actLi, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	assert.Equal(t, expLi, string(actLi))
+	assertLocationJSONEqual(t, expLi, actLi)
 }
 
 // TestInsertExistingID_B verifies the expected behavior.
@@ -468,7 +468,7 @@ func TestInsertExistingID_B(t *testing.T) {
 	assert.Nil(t, FSys.WriteFile(sFn1, []byte(src1), 0777))
 
 	// action
-	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-src", "folder1/file1.c", "-IDMin", "100", "-IDMax", "999", "-IDMethod", "downward", "-liPath=relative", "-til", FnJSON, "-li", LIFnJSON}))
+	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-src", "folder1/file1.c", "-IDMin", "1", "-IDMax", "999", "-IDMethod", "downward", "-liRoot", ".", "-til", FnJSON, "-li", LIFnJSON}))
 
 	// check untouched src file1
 	actSrc1, e := FSys.ReadFile(sFn1)
@@ -494,7 +494,7 @@ func TestInsertExistingID_B(t *testing.T) {
 }`
 	actLi, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	assert.Equal(t, expLi, string(actLi))
+	assertLocationJSONEqual(t, expLi, actLi)
 }
 
 // TestInsert99 verifies the expected behavior.
@@ -521,17 +521,16 @@ func TestInsert99(t *testing.T) {
 	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-src", "file1.c", "-IDMin", "100", "-IDMax", "999", "-IDMethod", "downward", "-til", FnJSON, "-li", LIFnJSON}))
 
 	// check modified src file1
-	expSrc1 := `
-	TRice(iD(999), "x" ); 
-	TRice(iD(998), "x" );
-	TRice( iD(997), "x" );
-	TRice(iD(996), "x" );
-	TRice(iD(995), "x" );
+	// Spell the preserved trailing space explicitly in the first line.
+	expSrc1 := "\n\tTRice(iD(992), \"x\" ); \n" + `	TRice(iD(993), "x" );
 	TRice( iD(994), "x" );
-	TRice(iD(993), "x" );
-	TRice(  iD(992), "x" );
-	TRICE(ID(991), "%x", 1)
-	TRICE(  Id(990), "%x", 1)
+	TRice(iD(995), "x" );
+	TRice(iD(996), "x" );
+	TRice( iD(997), "x" );
+	TRice(iD(998), "x" );
+	TRice(  iD(999), "x" );
+	TRICE(ID(990), "%x", 1)
+	TRICE(  Id(991), "%x", 1)
 	`
 	actSrc1, e := FSys.ReadFile(sFn1)
 	assert.Nil(t, e)
@@ -562,17 +561,16 @@ func TestInsert99w(t *testing.T) {
 	assert.Nil(t, args.Handler(W, FSys, []string{"trice", "insert", "-w", "-src", "file1.c", "-IDMin", "100", "-IDMax", "999", "-IDMethod", "downward", "-til", FnJSON, "-li", LIFnJSON}))
 
 	// check modified src file1
-	expSrc1 := `
-	TRice( iD( 999 ), "x" ); 
-	TRice( iD( 998 ), "x" );
-	TRice( iD( 997 ), "x" );
-	TRice( iD( 996 ), "x" );
-	TRice( iD( 995 ), "x" );
+	// Spell the preserved trailing space explicitly in the first line.
+	expSrc1 := "\n\tTRice( iD( 992 ), \"x\" ); \n" + `	TRice( iD( 993 ), "x" );
 	TRice( iD( 994 ), "x" );
-	TRice( iD( 993 ), "x" );
-	TRice(  iD( 992 ), "x" );
-	TRICE( ID( 991 ), "%x", 1)
-	TRICE(  Id( 990 ), "%x", 1)
+	TRice( iD( 995 ), "x" );
+	TRice( iD( 996 ), "x" );
+	TRice( iD( 997 ), "x" );
+	TRice( iD( 998 ), "x" );
+	TRice(  iD( 999 ), "x" );
+	TRICE( ID( 990 ), "%x", 1)
+	TRICE(  Id( 991 ), "%x", 1)
 	`
 	actSrc1, e := FSys.ReadFile(sFn1)
 	assert.Nil(t, e)
@@ -595,7 +593,7 @@ func TestInsert11(t *testing.T) {
 
 	// check modified src file1
 	expSrc1 := `
-	TRice(   iD(999), "x" );TRice(iD(998), "x" );
+	TRice(   iD(998), "x" );TRice(iD(999), "x" );
 	`
 	actSrc1, e := FSys.ReadFile(sFn1)
 	assert.Nil(t, e)
@@ -620,8 +618,8 @@ func TestInsert2(t *testing.T) {
 
 	// check modified src file
 	expSrc := `
-	break; case __LINE__: TRice(  iD(999), "msg:value=%d\n", -1  );
-	break; case __LINE__: TRice(iD(998), "msg:value=%d\n", -1  );
+	break; case __LINE__: TRice(  iD(998), "msg:value=%d\n", -1  );
+	break; case __LINE__: TRice(iD(999), "msg:value=%d\n", -1  );
 	`
 	actSrc, e := FSys.ReadFile(sFn)
 	assert.Nil(t, e)
@@ -631,16 +629,16 @@ func TestInsert2(t *testing.T) {
 	expLI := `{
 	"998": {
 		"File": "file.c",
-		"Line": 3
+		"Line": 2
 	},
 	"999": {
 		"File": "file.c",
-		"Line": 2
+		"Line": 3
 	}
 }`
 	actLI, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	assert.Equal(t, expLI, string(actLI))
+	assertLocationJSONEqual(t, expLI, actLI)
 
 	// check modified til.json file
 	expTIL := `{
@@ -686,7 +684,7 @@ func TestInsert1(t *testing.T) {
 }`
 	actLI, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	assert.Equal(t, expLI, string(actLI))
+	assertLocationJSONEqual(t, expLI, actLI)
 
 	// check modified til.json file
 	expTIL := `{
@@ -728,7 +726,7 @@ func TestInsert0(t *testing.T) {
 }`
 	actLI, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	assert.Equal(t, expLI, string(actLI))
+	assertLocationJSONEqual(t, expLI, actLI)
 
 	// check modified til.json file
 	expTIL := `{
@@ -770,9 +768,9 @@ func TestInsertWithTickInComment(t *testing.T) {
 	expSrc1 := `
 	//""'
 	//"
-	TRice(iD(999), "x" );
-	//"
 	TRice(iD(998), "x" );
+	//"
+	TRice(iD(999), "x" );
 	triceAssertTrue(iD(997), "x", flag );
 	TriceAssertTrue(iD(996), "x", flag );
 	TRiceAssertTrue(iD(995), "x", flag );
@@ -896,7 +894,7 @@ func TestInsertIDsForNewTrice2WithLI(t *testing.T) {
 	testSet := []SrcFile{
 		// fn: in:                                                 expected:
 		{fn0, `trice("new" ); trice("Lo!" );` /*           */, `trice(iD(18), "new" ); trice(iD(17), "Lo!" );`},
-		{fn1, `trice(iD(1200), "Hi!" ); trice(iD(19), "old" );`, `trice(iD(1200), "Hi!" ); trice(iD(19), "old" );`},
+		{fn1, `trice(iD(15), "Hi!" ); trice(iD(19), "old" );`, `trice(iD(15), "Hi!" ); trice(iD(19), "old" );`},
 	}
 	// create src files
 	for _, k := range testSet {
@@ -905,7 +903,7 @@ func TestInsertIDsForNewTrice2WithLI(t *testing.T) {
 
 	// location information
 	liJSON := `{
-	"1200": {
+	"15": {
 		"File": "` + fn1 + `",
 		"Line": 1
 	},
@@ -937,7 +935,7 @@ func TestInsertIDsForNewTrice2WithLI(t *testing.T) {
 
 	// check til.json
 	expTil := `{
-	"1200": {
+	"15": {
 		"Type": "trice",
 		"Strg": "Hi!"
 	},
@@ -974,7 +972,7 @@ func TestInsertIDsForNewTrice2WithoutLI(t *testing.T) {
 	testSet := []SrcFile{
 		// fn: in:                                              expected:
 		{fn0, `trice("new %d", 1 ); /* ' */ trice("Lo!" );`, `trice(iD(18), "new %d", 1 ); /* ' */ trice(iD(17), "Lo!" );`},
-		{fn1, `trice(iD(1200), "Hi!" ); trice(iD(19), "old" );`, `trice(iD(1200), "Hi!" ); trice(iD(19), "old" );`},
+		{fn1, `trice(iD(15), "Hi!" ); trice(iD(19), "old" );`, `trice(iD(15), "Hi!" ); trice(iD(19), "old" );`},
 	}
 	// create src files
 	for _, k := range testSet {
@@ -988,7 +986,7 @@ func TestInsertIDsForNewTrice2WithoutLI(t *testing.T) {
 
 	// expected location information
 	expLIJSON := `{
-	"1200": {
+	"15": {
 		"File": "` + fn1 + `",
 		"Line": 1
 	},
@@ -999,11 +997,10 @@ func TestInsertIDsForNewTrice2WithoutLI(t *testing.T) {
 }`
 	actLIJSONs, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	actLIJSON := string(actLIJSONs)
-	assert.Equal(t, actLIJSON, expLIJSON)
+	assertLocationJSONEqual(t, expLIJSON, actLIJSONs)
 
 	expTil0 := `{
-	"1200": {
+	"15": {
 		"Type": "trice",
 		"Strg": "Hi!"
 	},
@@ -1033,7 +1030,7 @@ func TestInsertIDsForNewTrice2WithoutLI(t *testing.T) {
 
 	// check til.json
 	expTil := `{
-	"1200": {
+	"15": {
 		"Type": "trice",
 		"Strg": "Hi!"
 	},
@@ -1072,7 +1069,7 @@ func TestInsertIDsForNewTrice2WithoutLIAndTickInComment(t *testing.T) {
 	testSet := []SrcFile{
 		// fn: in:                                                 expected:
 		{fn0, `trice("new %d", 1 ); /*'*/ trice("Lo!" );` /**/, `trice(iD(18), "new %d", 1 ); /*'*/ trice(iD(17), "Lo!" );`},
-		{fn1, `trice(iD(1200), "Hi!" ); trice(iD(19), "old" );`, `trice(iD(1200), "Hi!" ); trice(iD(19), "old" );`},
+		{fn1, `trice(iD(15), "Hi!" ); trice(iD(19), "old" );`, `trice(iD(15), "Hi!" ); trice(iD(19), "old" );`},
 	}
 	// create src files
 	for _, k := range testSet {
@@ -1086,7 +1083,7 @@ func TestInsertIDsForNewTrice2WithoutLIAndTickInComment(t *testing.T) {
 
 	// expected location information
 	expLIJSON := `{
-	"1200": {
+	"15": {
 		"File": "` + fn1 + `",
 		"Line": 1
 	},
@@ -1097,11 +1094,10 @@ func TestInsertIDsForNewTrice2WithoutLIAndTickInComment(t *testing.T) {
 }`
 	actLIJSONs, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	actLIJSON := string(actLIJSONs)
-	assert.Equal(t, actLIJSON, expLIJSON)
+	assertLocationJSONEqual(t, expLIJSON, actLIJSONs)
 
 	expTil0 := `{
-	"1200": {
+	"15": {
 		"Type": "trice",
 		"Strg": "Hi!"
 	},
@@ -1131,7 +1127,7 @@ func TestInsertIDsForNewTrice2WithoutLIAndTickInComment(t *testing.T) {
 
 	// check til.json
 	expTil := `{
-	"1200": {
+	"15": {
 		"Type": "trice",
 		"Strg": "Hi!"
 	},
@@ -1288,12 +1284,7 @@ func TestInsertIDsForNewTrice2(t *testing.T) {
 }`
 	actLI, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	result = expLI == string(actLI)
-	if !result {
-		fmt.Println("ACTUAL LI:", string(actLI))
-		fmt.Println("EXPECT LI:", expLI)
-	}
-	assert.True(t, result)
+	assertLocationJSONEqual(t, expLI, actLI)
 
 	// action 1 (2nd action)
 	IDData.TagList = IDData.TagList[:0] // reset ID space
@@ -1391,12 +1382,7 @@ func _TestInsertIDsForNewTrice_Issue_523(t *testing.T) {
 }`
 	actLI, e := FSys.ReadFile(LIFnJSON)
 	assert.Nil(t, e)
-	result = expLI == string(actLI)
-	if !result {
-		fmt.Println("ACTUAL LI:", string(actLI))
-		fmt.Println("EXPECT LI:", expLI)
-	}
-	assert.True(t, result)
+	assertLocationJSONEqual(t, expLI, actLI)
 
 	// action 1 (2nd action)
 	IDData.TagList = IDData.TagList[:0] // reset ID space
@@ -1418,19 +1404,19 @@ func TestInsertWithBrackets(t *testing.T) {
 	src1 := `
 	TRice("x" );
 	TRice("(x)" );
-	TRice("{x}" );
+	TRice("{{x}}" );
 	TRice("[x]" );
 	TRice("(x" );
-	TRice("{x" );
+	TRice("{{x" );
 	TRice("[x" );
 	TRice("x)" );
-	TRice("x}" );
+	TRice("x}}" );
 	TRice("x]" );
 	TRice("((" );
-	TRice("{{" );
+	TRice("{{{{" );
 	TRice("[[" );
 	TRice("))" );
-	TRice("}}" );
+	TRice("}}}}" );
 	TRice("]]" );
 	`
 	assert.Nil(t, FSys.WriteFile(sFn1, []byte(src1), 0777))
@@ -1442,19 +1428,19 @@ func TestInsertWithBrackets(t *testing.T) {
 	expSrc1 := `
 	TRice(iD(999), "x" );
 	TRice(iD(998), "(x)" );
-	TRice(iD(997), "{x}" );
+	TRice(iD(997), "{{x}}" );
 	TRice(iD(996), "[x]" );
 	TRice(iD(995), "(x" );
-	TRice(iD(994), "{x" );
+	TRice(iD(994), "{{x" );
 	TRice(iD(993), "[x" );
 	TRice(iD(992), "x)" );
-	TRice(iD(991), "x}" );
+	TRice(iD(991), "x}}" );
 	TRice(iD(990), "x]" );
 	TRice(iD(989), "((" );
-	TRice(iD(988), "{{" );
+	TRice(iD(988), "{{{{" );
 	TRice(iD(987), "[[" );
 	TRice(iD(986), "))" );
-	TRice(iD(985), "}}" );
+	TRice(iD(985), "}}}}" );
 	TRice(iD(984), "]]" );
 	`
 	actSrc1, e := FSys.ReadFile(sFn1)

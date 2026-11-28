@@ -54,19 +54,20 @@ jobs:
     steps:
       # Step 1: Check out the repository so CodeQL can access the source code
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       # Step 2: Set up Go for deterministic tooling
       # - "stable" follows the current stable Go release on GitHub Actions runners.
       # - If you need strict reproducibility, pin a specific version (e.g. "1.23.x").
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: stable
+          check-latest: true
 
       # Step 3: Initialize the CodeQL analysis environment (v4)
       - name: Initialize CodeQL (Go)
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@v4.39.3
         with:
           # Analyze Go source code
           languages: go
@@ -95,7 +96,7 @@ jobs:
       # Step 5: Run the CodeQL analysis and upload results to GitHub
       # Findings appear under: Security -> Code scanning alerts
       - name: Perform CodeQL Analysis (Go)
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@v4.39.3
         with:
           # IMPORTANT:
           # This workflow uploads *two* different CodeQL result sets (Go and C/C++).
@@ -121,7 +122,7 @@ jobs:
       # Step 1: Check out the repository so CodeQL can access the source code
       # Keep submodules if your examples/vendor code relies on them.
       - name: Checkout repository (with submodules)
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -131,7 +132,7 @@ jobs:
       # and because manual mode ensures CodeQL can observe the exact compile commands
       # produced by your scripts.
       - name: Initialize CodeQL (C/C++)
-        uses: github/codeql-action/init@v4
+        uses: github/codeql-action/init@v4.39.3
         with:
           languages: cpp
           build-mode: manual
@@ -160,16 +161,17 @@ jobs:
       # Step 4: Provide `trice` on PATH for scripts that call it
       #
       # Some example build scripts call:
-      #   trice_cleanIDs_in_examples_and_test_folder.sh
-      #   trice_insertIDs_in_examples_and_test_folder.sh
+      #   scripts/_240_legacy_clean_ids.sh
+      #   scripts/_230_legacy_insert_ids.sh
       # and those scripts expect the `trice` executable to be available.
       #
       # We build/install trice here (again) because jobs are isolated: the Go job's artifacts/PATH
       # do not automatically carry over to the C/C++ job.
       - name: Set up Go (needed for trice tool)
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version: stable
+          check-latest: true
 
       - name: Build and install trice tool into PATH
         shell: bash
@@ -217,7 +219,7 @@ jobs:
 
       # Step 6: Run the CodeQL analysis and upload results to GitHub
       - name: Perform CodeQL Analysis (C/C++)
-        uses: github/codeql-action/analyze@v4
+        uses: github/codeql-action/analyze@v4.39.3
         with:
           # IMPORTANT:
           # This workflow uploads *two* different CodeQL result sets (Go and C/C++).

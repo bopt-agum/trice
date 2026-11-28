@@ -5,19 +5,24 @@
 //! \file triceRingBuffer.c
 //! \brief trice Ring Buffer implementation.
 
-
-#include "cobs.h"
-#include "tcobs.h"
 #include "trice.h"
+#include "triceLogInternal.h"
 
 #if TRICE_BUFFER == TRICE_RING_BUFFER && TRICE_BACKEND_ACTIVE
+
+// Deferred transfer needs only its configured encoder header.
+#if TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_COBS
+#include "cobs.h"
+#elif TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_TCOBS
+#include "tcobs.h"
+#endif
 
 uint32_t* triceSingleBufferStartWritePosition = (uint32_t*)0;
 
 #if TRICE_DEFERRED_TRANSFER_MODE == TRICE_SINGLE_PACK_MODE
 static void triceSingleDeferredOut(int* wordCount);
 #else
-static void triceMultiDeferredOut(int* triceCount, int* wordCount);
+static void triceMultiDeferredOut(unsigned* triceCount, int* wordCount);
 #endif
 
 #if TRICE_RING_BUFFER_OVERFLOW_WATCH == 1
@@ -186,6 +191,56 @@ TRICE_INLINE void triceRingBufferDiagnostics(void) {
 #endif // #if TRICE_DIAGNOSTICS == 1
 }
 
+#if TRICE_LOCAL_LOG == 1
+
+int triceLogBufferPeek(const uint8_t** record, size_t* available) {
+	unsigned count;
+	if (record == 0 || available == 0) {
+		return TRICE_LOG_ERR_BUFFER;
+	}
+	TRICE_ENTER_CRITICAL_SECTION
+	count = TricesCountRingBuffer;
+	TRICE_LEAVE_CRITICAL_SECTION
+	if (count == 0u) {
+		*record = 0;
+		*available = 0u;
+		return 0;
+	}
+	triceRingBufferDiagnostics();
+	*record = (const uint8_t*)TriceRingBufferReadPosition;
+	// Writers wrap before less than one maximum record remains. Consequently
+	// this complete contiguous view is valid even near the physical ring end.
+	*available = TRICE_SINGLE_MAX_SIZE;
+	return 1;
+}
+
+int triceLogBufferRelease(size_t storageBytes) {
+	int result = 0;
+	if (storageBytes == 0u || (storageBytes & 3u) != 0u || storageBytes > TRICE_SINGLE_MAX_SIZE) {
+		return TRICE_LOG_ERR_BUFFER;
+	}
+	TRICE_ENTER_CRITICAL_SECTION
+	if (TricesCountRingBuffer == 0u) {
+		result = TRICE_LOG_ERR_BUFFER;
+	} else {
+		triceIncrementRingBufferReadPosition((int)(storageBytes >> 2));
+		TricesCountRingBuffer--;
+	}
+	TRICE_LEAVE_CRITICAL_SECTION
+	return result;
+}
+
+void triceLogBufferDiscardAll(void) {
+	TRICE_ENTER_CRITICAL_SECTION
+	// Resetting the reader to the current writer drops only queued records and
+	// leaves the producer's next write position valid.
+	TriceRingBufferReadPosition = TriceBufferWritePosition;
+	TricesCountRingBuffer = 0u;
+	TRICE_LEAVE_CRITICAL_SECTION
+}
+
+#endif // TRICE_LOCAL_LOG == 1
+
 #if TRICE_DEFERRED_TRANSFER_MODE == TRICE_SINGLE_PACK_MODE
 void triceTransferSingleFraming(void); // Avoid noise with enabled -Wmissing-prototypes.
 
@@ -222,7 +277,7 @@ void triceTransferMultiFraming(void) {
 	// The Ring Buffer can contain a fair amount of trices and we do not want them copy in a separate buffer for less RAM usage.
 	// Therefore we pack all Trices until the Ring Buffer end (where it wraps) together.
 	// We know here, that at least one Trice is inside the Ring Buffer.
-	static int triceCount = 0; // triceCount it the count of Trices from the last call.
+	static unsigned triceCount = 0; // triceCount it the count of Trices from the last call.
 	TRICE_ENTER_CRITICAL_SECTION
 	// It is known here, that the previous transmission is finished and we can advance.
 	TricesCountRingBuffer -= triceCount;
@@ -386,7 +441,7 @@ static void triceSingleDeferredOut(int* wordCount) {
 //! Packs Trices until the ring-buffer end and returns their count and total length in words.
 //! These values are used after transmission finishes to advance the read position.
 //! TricesCountRingBuffer is inspected internally but not modified.
-static void triceMultiDeferredOut(int* triceCount, int* multiWordCount) {
+static void triceMultiDeferredOut(unsigned* triceCount, int* multiWordCount) {
 	*triceCount = 0;
 	*multiWordCount = 0;
 	if (TricesCountRingBuffer == 0) {

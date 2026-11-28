@@ -1,0 +1,2 @@
+- [LabPlot live demo: launchers and plots](../../docs/rm/visualization.md#quick-labplot-demonstration)
+- [LabPlot: troubleshooting, Windows setup, and adaptations](../../docs/rm/visualization.md#troubleshooting-and-adaptations)

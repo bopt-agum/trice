@@ -5,18 +5,26 @@
 //! \file triceDefaultConfig.h
 //! \brief trice Default Config declarations and macros.
 
-
 #ifndef TRICE_DEFAULT_CONFIG_H_
 #define TRICE_DEFAULT_CONFIG_H_
+
+#include "triceLogDefaultConfig.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #ifndef TRICE_CLEAN
-// TRICE_CLEAN, when found in triceConfig.h is set to 0 with command "trice insert".
-// and set to 1 with command "trice clean" to get rid of
-// potential editor warnings in the trice clean state.
+// Optional editor aid for the legacy insert/clean workflow. Normally omit this
+// setting: the default is 0, and bind sidecars let editors see ID-free calls.
+// If an editor reports false macro-argument warnings after "trice clean", add
+// an explicit #define TRICE_CLEAN 0 (or 1 for already cleaned sources) only to
+// the project's triceConfig.h. The tool changes that existing definition to 1
+// with "trice clean" and to 0 with "trice insert" or "trice bind"; it never
+// adds the definition automatically.
+// A compiler also sees this setting: 1 suppresses ordinary Trice logging code,
+// not just editor warnings. Run insert or bind before building firmware that
+// must log. Use TRICE_OFF for deliberately disabling logs, not TRICE_CLEAN.
 #define TRICE_CLEAN 0
 #endif
 
@@ -42,6 +50,30 @@ extern "C" {
 #define TRICE_UARTB_MAX_ID 0 //!< TRICE_UARTB_MAX_ID, if > 0, is the largest ID routed to UARTA.
 #endif
 
+#ifndef TRICE_DEFERRED_AUXILIARY8_MIN_ID
+#define TRICE_DEFERRED_AUXILIARY8_MIN_ID 0 //!< Smallest ID routed to the deferred 8-bit auxiliary output; 0 disables ID routing together with MAX_ID 0.
+#endif
+
+#ifndef TRICE_DEFERRED_AUXILIARY8_MAX_ID
+#define TRICE_DEFERRED_AUXILIARY8_MAX_ID 0 //!< Largest ID routed to the deferred 8-bit auxiliary output; 0 disables ID routing together with MIN_ID 0.
+#endif
+
+#ifndef TRICE_DEFERRED_AUXILIARY32_MIN_ID
+#define TRICE_DEFERRED_AUXILIARY32_MIN_ID 0 //!< Smallest ID routed to the deferred 32-bit auxiliary output; 0 disables ID routing together with MAX_ID 0.
+#endif
+
+#ifndef TRICE_DEFERRED_AUXILIARY32_MAX_ID
+#define TRICE_DEFERRED_AUXILIARY32_MAX_ID 0 //!< Largest ID routed to the deferred 32-bit auxiliary output; 0 disables ID routing together with MIN_ID 0.
+#endif
+
+#ifndef TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID
+#define TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MIN_ID 0 //!< Smallest ID routed to deferred RTT; 0 disables ID routing together with MAX_ID 0.
+#endif
+
+#ifndef TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID
+#define TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE_MAX_ID 0 //!< Largest ID routed to deferred RTT; 0 disables ID routing together with MIN_ID 0.
+#endif
+
 #ifndef TRICE_DEFERRED_UARTA
 #define TRICE_DEFERRED_UARTA 0 //!< TRICE_DEFERRED_UARTA enables a user defined deferred trice write over TRICE_UARTA.
 #endif
@@ -51,7 +83,12 @@ extern "C" {
 #endif
 
 #ifndef TRICE_LEGACY_RPC_SUPPORT
-#define TRICE_LEGACY_RPC_SUPPORT 0 //!< TRICE_LEGACY_RPC_SUPPORT enables the legacy RPC support with triceF macros and the related trice tool CLI switch -legacyRPCSupport.
+//! \brief Enable deprecated legacy RPC support through F macros.
+//! \deprecated The legacy RPC generator and -legacyRPCSupport host option have been removed.
+//! Use Trice ABC commands (C macros) for new command protocols.
+//! Existing F implementations remain unchanged for source and wire compatibility.
+//! Stamped C macros require explicit stamp arguments; F calls cannot simply be renamed.
+#define TRICE_LEGACY_RPC_SUPPORT 0
 #endif
 
 #ifndef TRICE_DIRECT_OUTPUT_IS_WITH_ROUTING
@@ -228,6 +265,18 @@ extern "C" {
 #define TRICE_RING_BUFFER_SIZE (TRICE_DEFERRED_BUFFER_SIZE - TRICE_DATA_OFFSET)
 #endif
 
+#ifndef TRICE_MCU_IS_BIG_ENDIAN
+//! TRICE_MCU_IS_BIG_ENDIAN describes the target MCU byte order.
+//! Most supported embedded targets are little endian. Users can override this
+//! in triceConfig.h or via compiler options. The compiler check below avoids
+//! -Wundef warnings and gives a useful default for common GCC/Clang targets.
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+#define TRICE_MCU_IS_BIG_ENDIAN 1
+#else
+#define TRICE_MCU_IS_BIG_ENDIAN 0
+#endif
+#endif
+
 #ifndef TRICE_TRANSFER_ORDER_IS_BIG_ENDIAN
 //! Long story short: Whith big endian target MCUs simply apply the `-triceEndianness bigEndian` CLI switch when using the `trice log` command.
 //! Long story long:
@@ -257,18 +306,46 @@ extern "C" {
 #define TRICE_DEFERRED_OUT_FRAMING TRICE_FRAMING_TCOBS
 #endif
 
+#ifndef TRICE_COBS_ENCODE_SUPPORT
+//! Include COBS encoding only when an active output needs it.
+//! Set to 1 for additional runtime COBS calls to TriceEncode(), and link cobsEncode.c.
+//! Inactive output settings do not add an encoder dependency.
+#define TRICE_COBS_ENCODE_SUPPORT (((TRICE_DIRECT_OUTPUT == 1) && (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_COBS)) || ((TRICE_DEFERRED_OUTPUT == 1) && (TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_COBS)))
+#endif
+
+#ifndef TRICE_TCOBS_ENCODE_SUPPORT
+//! Include TCOBS encoding only when an active output needs it.
+//! Set to 1 for additional runtime TCOBS calls to TriceEncode(), and link tcobsv1Encode.c.
+#define TRICE_TCOBS_ENCODE_SUPPORT (((TRICE_DIRECT_OUTPUT == 1) && (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_TCOBS)) || ((TRICE_DEFERRED_OUTPUT == 1) && (TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_TCOBS)))
+#endif
+
+#if (TRICE_COBS_ENCODE_SUPPORT != 0) && (TRICE_COBS_ENCODE_SUPPORT != 1)
+#error TRICE_COBS_ENCODE_SUPPORT must be 0 or 1
+#endif
+
+#if (TRICE_TCOBS_ENCODE_SUPPORT != 0) && (TRICE_TCOBS_ENCODE_SUPPORT != 1)
+#error TRICE_TCOBS_ENCODE_SUPPORT must be 0 or 1
+#endif
+
+#if (TRICE_COBS_ENCODE_SUPPORT == 0) && (((TRICE_DIRECT_OUTPUT == 1) && (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_COBS)) || ((TRICE_DEFERRED_OUTPUT == 1) && (TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_COBS)))
+#error active COBS output requires TRICE_COBS_ENCODE_SUPPORT == 1
+#endif
+
+#if (TRICE_TCOBS_ENCODE_SUPPORT == 0) && (((TRICE_DIRECT_OUTPUT == 1) && (TRICE_DIRECT_OUT_FRAMING == TRICE_FRAMING_TCOBS)) || ((TRICE_DEFERRED_OUTPUT == 1) && (TRICE_DEFERRED_OUT_FRAMING == TRICE_FRAMING_TCOBS)))
+#error active TCOBS output requires TRICE_TCOBS_ENCODE_SUPPORT == 1
+#endif
+
 #ifndef XTEA_ENCRYPT_KEY
 //! XTEA_ENCRYPT_KEY allows XTEA TriceEncryption with the key.
 //! To get your private XTEA_KEY, call just once "trice log -port ... -password YourSecret -showKey".
 //! The byte sequence you see then, copy and use it in your trice.Config.h file.
 //! YOu can user `-password MySecret` as Trice tool CLI switch with the default key.
-#define XTEA_ENCRYPT_KEY XTEA_KEY(ea, bb, ec, 6f, 31, 80, 4e, b9, 68, e2, fa, ea, ae, f1, 50, 54);
+#define XTEA_ENCRYPT_KEY XTEA_KEY(ea, bb, ec, 6f, 31, 80, 4e, b9, 68, e2, fa, ea, ae, f1, 50, 54)
 #endif
 
 #ifndef XTEA_DECRYPT
-//! XTEA_DECRYPT, when defined, enables device local decryption. Usable for checks or if you use a trice reception capable node to read XTEA encrypted messages.
-//! One possible application is, receiving trices, decoding them, finding an ID match in a (from triceF generated) function pointer list and executing the dedicated function.
-//! This allows kind of RPC (without immediate return) also with encryption.
+//! XTEA_DECRYPT enables device-local XTEA decryption when set to 1.
+//! Use it for encryption checks or to decrypt messages in a Trice receiver on the target.
 #define XTEA_DECRYPT 0
 #endif
 
@@ -344,7 +421,7 @@ extern "C" {
 #define TRICE_CYCLE_COUNTER 1
 #endif
 
-// Compiler Adaption:
+// Compiler Adaptation:
 
 #ifndef USE_SEGGER_RTT_LOCK_UNLOCK_MACROS
 //! USE_SEGGER_RTT_LOCK_UNLOCK_MACROS == 1 includes SEGGER_RTT header files even SEGGER_RTT is not used. THis allows SEGGER code for critical sections.
@@ -400,11 +477,6 @@ extern "C" {
 #define TRICE_64_BIT_SUPPORT 1
 #endif
 
-#ifndef TRICE_X0_COUNTED_BUFFER_SUPPORT
-//! TRICE_X0_COUNTED_BUFFER_SUPPORT enables/disables the counted typeX0 user packet function.
-#define TRICE_X0_COUNTED_BUFFER_SUPPORT 0
-#endif
-
 ///////////////////////////////////////////////////////////////////////////////
 // Trice time measurement
 // The SYSTICKVAL is not needed by the Trice code. It is only used inside triceCheck.c as example value.
@@ -444,46 +516,121 @@ extern "C" {
 //
 ///////////////////////////////////////////////////////////////////////////////
 
-///////////////////////////////////////////////////////////////////////////////
-// These settings are recommended for SEGGER_RTT_Conf.h (names there without prefix TRICE_).
-// You should adapt your SEGGER_RTT_Conf.h values to exactly these values here.
-// You can define your own values in your project specific triceConfig.h equal to your SEGGER_RTT_Conf.h.
+//  #ifndef TRICE_TX_LOG_SUPPORT
+//  #define TRICE_TX_LOG_SUPPORT 1 // The device can use Trice statements like `trice( "msg:hello" );` The default is 1.
+//  #endif
 //
-// The BUFFER_SIZE_UP value is de-facto the TRICE_DIRECT_BUFFER_SIZE, if no direct auxilary output is used.
-// Please make sure, that a TRICE_BUFFER_SIZE_UP in your triceConfig.h is the same as BUFFER_SIZE_UP in file
-// SEGGER_RTT_Conf.h. The other 4 values should be set in SEGGER_RTT_Conf.h to the values here, or, define them in
-// your project specific triceConfig.h equal to the SEGGER_RTT_Conf.h settings (with the TRICE_ prefix).
-// The Trice library uses just the BUFFER_SIZE_UP value implicit in SEGGER_Write_RTT0_NoCheck32 when TRICE_PROTECT is enabled.
-// The other values are recommended for more efficient memory usage, if you use no other SEGGER_RTT functionality.
+//  #ifndef TRICE_TX_ABC_SUPPORT
+//  #define TRICE_TX_ABC_SUPPORT 1 // Enables Trice ABC command send macros. It does not add code unless Trice ABC is used. The device can use Trice statements like `trice32C( "cmd:setTime", buf, 1 );`
+//  #endif
 //
+//  #ifndef TRICE_TX_X0_COUNTED_BUFFER_SUPPORT
+//  #define TRICE_TX_X0_COUNTED_BUFFER_SUPPORT 1 // The device can use Trice statements like `triceX0( buf, len );` This adds very little code and therefore is enable per default.
+//  #endif
+//
+//  // TRICE_TX_SUPPORT is a derived value signaling, that the Trice transmit stack is needed.
+//  // It is currenty unused but planned to be able to exclude the TRICE TX stack for TRICE RX - only devices.
+//  #define TRICE_TX_SUPPORT (TRICE_TX_LOG_SUPPORT | TRICE_TX_ABC_SUPPORT | TRICE_TX_X0_COUNTED_BUFFER_SUPPORT)
+
+#if defined TRICE_TX_SUPPORT && TRICE_TX_SUPPORT == 0
+#define TRICE_TX_LOG_SUPPORT 0               // The device canot use Trice statements like `trice( "msg:hello" );`
+#define TRICE_TX_ABC_SUPPORT 0               // Disables Trice ABC command send macros. The device cannot use Trice statements like `trice32C( "cmd:setTime", buf, 1 );`
+#define TRICE_TX_X0_COUNTED_BUFFER_SUPPORT 0 // The device cannot use Trice statements like `triceX0( buf, len );`
+#endif
+
+#if defined TRICE_TX_SUPPORT && TRICE_TX_SUPPORT == 1
+#define TRICE_TX_LOG_SUPPORT 1               // The device can use Trice statements like `trice( "msg:hello" );`
+#define TRICE_TX_ABC_SUPPORT 1               // Enables Trice ABC command send macros. The device can use Trice statements like `trice32C( "cmd:setTime", buf, 1 );`
+#define TRICE_TX_X0_COUNTED_BUFFER_SUPPORT 1 // The device can use Trice statements like `triceX0( buf, len );`
+#endif
+
+#ifndef TRICE_TX_LOG_SUPPORT
+#define TRICE_TX_LOG_SUPPORT 1 // The device can use Trice statements like `trice( "msg:hello" );` The default is 1.
+#endif
+
+#ifndef TRICE_TX_ABC_SUPPORT
+#define TRICE_TX_ABC_SUPPORT 1 // Enables Trice ABC command send macros. It does not add code unless Trice ABC is used. The device can use Trice statements like `trice32C( "cmd:setTime", buf, 1 );`
+#endif
+
+#ifndef TRICE_TX_X0_COUNTED_BUFFER_SUPPORT
+#define TRICE_TX_X0_COUNTED_BUFFER_SUPPORT 1 // The device can use Trice statements like `triceX0( buf, len );` This adds very little code and therefore is enable per default.
+#endif
+
+#ifndef TRICE_TX_SUPPORT
+#define TRICE_TX_SUPPORT (TRICE_TX_LOG_SUPPORT | TRICE_TX_ABC_SUPPORT | TRICE_TX_X0_COUNTED_BUFFER_SUPPORT) // TRICE_TX_SUPPORT 0 excludes the TRICE TX stack for TRICE RX - only devices.
+#endif
+
+// The backend is the code that encodes and sends Trice data to the configured
+// output, for example SEGGER RTT. Ordinary Trice calls use it only when both
+// TRICE_OFF and TRICE_CLEAN are 0. Counted-buffer calls such as triceX0() can
+// still use the backend when TRICE_TX_X0_COUNTED_BUFFER_SUPPORT is 1, even if
+// ordinary Trice calls are disabled. Resolve this after the TX switches above
+// have received their defaults.
+#define TRICE_BACKEND_ACTIVE (((TRICE_CLEAN == 0) && (TRICE_OFF == 0)) || (TRICE_TX_X0_COUNTED_BUFFER_SUPPORT == 1))
+
+// Read SEGGER's configuration only when an active backend uses RTT or its lock
+// macros. Otherwise, for example with TRICE_OFF=1 and counted-buffer support
+// disabled, a build does not need SEGGER headers. The project's include path
+// selects SEGGER_RTT_Conf.h; src/default_conf supplies the shared fallback if
+// the project has no copy. SEGGER_RTT.h exposes its configured values below.
+#if TRICE_BACKEND_ACTIVE && (defined(SEGGER_RTT) || (TRICE_DIRECT_SEGGER_RTT_8BIT_WRITE == 1) || (TRICE_DIRECT_SEGGER_RTT_32BIT_WRITE == 1) || (TRICE_DEFERRED_SEGGER_RTT_8BIT_WRITE == 1) || (USE_SEGGER_RTT_LOCK_UNLOCK_MACROS == 1))
+#include "SEGGER_RTT.h"
+#endif
+
+// Trice needs the same RTT dimensions as the separately compiled SEGGER code.
+// For example, BUFFER_SIZE_DOWN=32 in SEGGER_RTT_Conf.h automatically gives
+// TRICE_BUFFER_SIZE_DOWN=32; the user does not repeat the value in triceConfig.h.
+// Explicit TRICE_* settings remain unchanged and trice.c checks that they match.
+// If no RTT header was included, keep the historical non-RTT defaults below.
+
+// Number of RTT up channels, carrying data from the target to the host. This
+// counts channels, not bytes; SEGGER's first channel is channel 0.
 #ifndef TRICE_SEGGER_RTT_MAX_NUM_UP_BUFFERS
-#define TRICE_SEGGER_RTT_MAX_NUM_UP_BUFFERS 1 // Max. number of up-buffers (T->H) available on this target
+#ifdef SEGGER_RTT_MAX_NUM_UP_BUFFERS
+#define TRICE_SEGGER_RTT_MAX_NUM_UP_BUFFERS SEGGER_RTT_MAX_NUM_UP_BUFFERS
+#else
+#define TRICE_SEGGER_RTT_MAX_NUM_UP_BUFFERS 1
+#endif
 #endif
 
+// Number of RTT down channels, carrying data from the host to the target.
 #ifndef TRICE_SEGGER_RTT_MAX_NUM_DOWN_BUFFERS
-// Even we do not need a down buffer, we have to set this number to at least 1 to avoid compiler warnings (SEGGER_RTT bug).
-// This causes a small RAM overhead (struct for the nuffer header) but avoids complaining the compiler this way:
-// SEGGER_RTT.c:341:11: warning: array subscript 0 is outside array bounds of 'volatile SEGGER_RTT_BUFFER_DOWN[0]' [-Warray-bounds=]
-// If you very short of RAM, set TRICE_SEGGER_RTT_MAX_NUM_DOWN_BUFFERS to 0 and patch the SEGGER_RTT code or disable this warning.
-#define TRICE_SEGGER_RTT_MAX_NUM_DOWN_BUFFERS 1 // Max. number of down-buffers (H->T) available on this target
+#ifdef SEGGER_RTT_MAX_NUM_DOWN_BUFFERS
+#define TRICE_SEGGER_RTT_MAX_NUM_DOWN_BUFFERS SEGGER_RTT_MAX_NUM_DOWN_BUFFERS
+#else
+#define TRICE_SEGGER_RTT_MAX_NUM_DOWN_BUFFERS 1
+#endif
 #endif
 
+// Byte capacity of SEGGER's initial up buffer, which carries Trice output.
 #ifndef TRICE_BUFFER_SIZE_UP
-#define TRICE_BUFFER_SIZE_UP 1024 // "TRICE_DIRECT_BUFFER_SIZE"
+#ifdef BUFFER_SIZE_UP
+#define TRICE_BUFFER_SIZE_UP BUFFER_SIZE_UP
+#else
+#define TRICE_BUFFER_SIZE_UP 1024
+#endif
 #endif
 
+// Byte capacity of SEGGER's initial down buffer, used for host input.
 #ifndef TRICE_BUFFER_SIZE_DOWN
-#define TRICE_BUFFER_SIZE_DOWN 0 // Size of the buffer for terminal input to target from host
+#ifdef BUFFER_SIZE_DOWN
+#define TRICE_BUFFER_SIZE_DOWN BUFFER_SIZE_DOWN
+#else
+#define TRICE_BUFFER_SIZE_DOWN 0
+#endif
 #endif
 
+// Byte capacity of SEGGER's temporary formatting buffer for RTT printf.
 #ifndef TRICE_SEGGER_RTT_PRINTF_BUFFER_SIZE
-#define TRICE_SEGGER_RTT_PRINTF_BUFFER_SIZE 0 // Size of buffer for RTT printf to bulk-send chars via RTT
+#ifdef SEGGER_RTT_PRINTF_BUFFER_SIZE
+#define TRICE_SEGGER_RTT_PRINTF_BUFFER_SIZE SEGGER_RTT_PRINTF_BUFFER_SIZE
+#else
+#define TRICE_SEGGER_RTT_PRINTF_BUFFER_SIZE 0
 #endif
-//
-///////////////////////////////////////////////////////////////////////////////
+#endif
 
 #ifdef __cplusplus
 }
 #endif
 
-#endif /* TRICE_DEFAULT_CONFIG_H_ */
+#endif // TRICE_DEFAULT_CONFIG_H_

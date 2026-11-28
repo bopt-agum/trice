@@ -1,0 +1,2 @@
+- [PC local logging: build, formatter capabilities, and output](../../docs/rm/examples.md#pc-local-logging)
+- [Local deferred text log: configuration and limitations](../../docs/rm/target_implementation.md#local-deferred-text-log)

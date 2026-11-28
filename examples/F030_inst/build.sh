@@ -1,28 +1,14 @@
 #!/usr/bin/env bash
 #
-# Simple and CI-safe build script.
-#
-# Main idea:
-# - Always run relative to the script location (NOT the caller's working directory).
-# - Use strict error handling, so CI fails immediately and clearly.
-# - Run `trice clean` automatically after a successful `trice insert`, even if
-#   the build fails or the user aborts the script with Ctrl-C.
-#
-# Cleanup / Ctrl-C behavior:
-# - This script modifies source files indirectly by calling:
-#
-#       trice_insertIDs_in_examples_and_test_folder.sh
-#
-# - After that point, the repository should be cleaned again by calling:
-#
-#       trice_cleanIDs_in_examples_and_test_folder.sh
-#
-# - The cleanup is intentionally handled in this outer script, because this is
-#   the level that knows the complete sequence:
-#
-#       optional pre-clean -> insert -> build -> final clean
-#
-# - The cleanup function is used for both normal success and abnormal exits.
+# Usage: ./build.sh                    (normal firmware build)
+#        ./build.sh TRICE_OFF=1        (compile without Trice logging)
+# Build the firmware; this script does not flash the board.
+# Requires Bash, make, Trice and the Arm GNU toolchain in PATH.
+# Library/image details: ../../docs/rm/memory_usage.md
+# Normal standalone builds prepare Bind headers before compiling.
+# Repository tests can supply an Insert workflow instead. Cleanup then removes
+# the temporary IDs on success, failure or Ctrl-C; keep those safeguards intact.
+# The helpers below handle that cleanup. The actual build commands follow them.
 
 set -euo pipefail
 
@@ -84,8 +70,8 @@ cleanup() {
   if [ "${ids_inserted}" -eq 1 ]; then
     echo "cleanup: running trice clean"
 
-    if ! bash "${ROOT}/trice_cleanIDs_in_examples_and_test_folder.sh"; then
-      clean_status=$?
+    bash "${ROOT}/scripts/_240_legacy_clean_ids.sh" || clean_status=$?
+    if [ "${clean_status}" -ne 0 ]; then
       echo "warning: cleanup: trice clean failed with exit code ${clean_status}" >&2
 
       # If the script was otherwise successful, a cleanup failure should make
@@ -143,31 +129,51 @@ flags="${trice_flags[*]-}"
 # 4) Run TRICE scripts
 # ------------------------------------------------------------------------------
 
-# Always start from a cleaned state.
-#
-# This pre-clean is intentionally not guarded by ids_inserted. If it fails, the
-# script should fail immediately because the starting state is not trustworthy.
-cd "${ROOT}"
-bash "${ROOT}/trice_cleanIDs_in_examples_and_test_folder.sh"
+# Bound sources need generated sidecar headers and their include path even when
+# this script is called directly instead of through the aggregate test wrapper.
+# shellcheck source=../_020_prepare_trice_bind.sh
+source "${ROOT}/examples/_020_prepare_trice_bind.sh"
+prepare_trice_bind_build "${ROOT}"
 
-# Insert IDs before the build.
-#
-# After this command succeeds, cleanup must run trice clean on every exit path.
-bash "${ROOT}/trice_insertIDs_in_examples_and_test_folder.sh"
-ids_inserted=1
+# A managed test wrapper or the direct Bind preparation owns the source state.
+# Only the legacy fallback needs to modify and later restore the sources.
+if [ "${TRICE_ID_WORKFLOW_OWNER:-0}" != "1" ]; then
+  cd "${ROOT}"
+  bash "${ROOT}/scripts/_240_legacy_clean_ids.sh"
+  bash "${ROOT}/scripts/_230_legacy_insert_ids.sh"
+  ids_inserted=1
+fi
 
 # ------------------------------------------------------------------------------
 # 5) Load build environment and build
 # ------------------------------------------------------------------------------
 
 # shellcheck disable=SC1091
-source "${ROOT}/scripts/_setup_build_environment.sh"
+source "${ROOT}/scripts/_150_setup_build_environment.sh"
 
-# Optional: provide a default if _setup_build_environment.sh does not set MAKE_JOBS.
+# Optional: provide a default if _150_setup_build_environment.sh does not set MAKE_JOBS.
 # : "${MAKE_JOBS:=-j2}"
 
 # Ensure we build from the example directory, where the Makefile is expected.
 cd "${SCRIPT_DIR}"
+
+# Make cannot detect command-line define or ID-workflow changes from object
+# dependencies. Record both inputs beside the objects and clean only when that
+# build signature changes. A missing signature beside existing objects is
+# treated as unknown state and therefore triggers one compatibility clean.
+build_state_dir="${SCRIPT_DIR}/out"
+build_signature_file="${build_state_dir}/.trice-build-signature"
+build_signature="workflow=${TRICE_ID_WORKFLOW:-legacy};flags=${flags}"
+previous_build_signature=""
+if [ -f "${build_signature_file}" ]; then
+  IFS= read -r previous_build_signature <"${build_signature_file}" || true
+fi
+if [ -d "${build_state_dir}" ] && [ "${previous_build_signature}" != "${build_signature}" ]; then
+  echo "Build configuration changed; cleaning out"
+  make clean
+fi
+mkdir -p "${build_state_dir}"
+printf '%s\n' "${build_signature}" >"${build_signature_file}"
 
 make ${MAKE_JOBS} TRICE_FLAGS="${flags}"
 

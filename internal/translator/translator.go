@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 
+// Package translator routes decoded host events through filters to text,
+// structured output and optional visualization sinks.
 package translator
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,9 +23,10 @@ import (
 	_ "github.com/rokath/trice/internal/dumpDecoder"
 	"github.com/rokath/trice/internal/emitter"
 	"github.com/rokath/trice/internal/id"
-	"github.com/rokath/trice/internal/keybcmd"
+	"github.com/rokath/trice/internal/printf"
 	"github.com/rokath/trice/internal/receiver"
 	_ "github.com/rokath/trice/internal/trexDecoder"
+	"github.com/rokath/trice/internal/vis"
 	"github.com/rokath/trice/pkg/msg"
 )
 
@@ -38,15 +41,23 @@ var (
 	Verbose bool
 )
 
-// Translate performs the trice log task.
+// Translate decodes rwc with the registered Encoding and routes accepted events
+// to sw (text), w (JSON/KV), and the optional visRouter.
 //
-// Bytes are read with rc. Then according decoder.Encoding they are translated into strings.
-// Each read returns the amount of bytes for one trice. rc is called on every
-// Translate returns true on io.EOF or false on hard read error or sigterm.
-func Translate(w io.Writer, sw *emitter.TriceLineComposer, lut id.TriceIDLookUp, m *sync.RWMutex, li id.TriceIDLookUpLI, rwc io.ReadWriteCloser) error {
-	//var dec Decoder //io.Reader
+// Diagnostics use w in text mode and stderr in JSON/KV mode. Translate returns
+// io.EOF after a finite input such as FILEBUFFER is drained, or a read, render or
+// structured-output write error. Text-output errors are reported via msg.OnErr.
+// Invalid encoding or endianness settings terminate via log.Fatal.
+//
+// The caller closes rwc after return; output writers and visRouter are borrowed.
+// In local display mode, the signal handler closes rwc and visRouter before exit.
+func Translate(w io.Writer, sw *emitter.TriceLineComposer, lut id.TriceIDLookUp, m *sync.RWMutex, li id.TriceIDLookUpLI, rwc io.ReadWriteCloser, visRouter *vis.Router) error {
+	diagnostics := w
+	if decoder.LogFormat != "text" {
+		diagnostics = os.Stderr
+	}
 	if Verbose {
-		fmt.Fprintln(w, "Encoding is", Encoding)
+		fmt.Fprintln(diagnostics, "Encoding is", Encoding)
 	}
 	var endian bool
 	var dec decoder.Decoder
@@ -58,28 +69,53 @@ func Translate(w io.Writer, sw *emitter.TriceLineComposer, lut id.TriceIDLookUp,
 	default:
 		log.Fatal(fmt.Sprintln("unknown endianness", TriceEndianness, "- accepting litteEndian or bigEndian."))
 	}
-	dec, err := decoder.NewForEncoding(Encoding, w, lut, m, li, rwc, endian)
+	dec, err := decoder.NewForEncoding(Encoding, diagnostics, lut, m, li, rwc, endian)
 	if err != nil {
 		log.Fatal(err)
 	}
-	if emitter.DisplayRemote {
-		keybcmd.ReadInput(rwc)
-	} else {
-		go handleSIGTERM(w, rwc)
+	if controller, ok := dec.(decoder.VisRecordController); ok {
+		controller.SetVisRecordEnabled(visRouter != nil)
 	}
-	return decodeAndComposeLoop(w, sw, dec, lut, li)
+	if !emitter.DisplayRemote {
+		stopSignals := startSignalHandler(diagnostics, rwc, visRouter)
+		defer stopSignals()
+	}
+	return decodeAndComposeLoopOutput(w, diagnostics, sw, dec, lut, li, visRouter, m)
 }
 
-// handleSIGTERM is called on CTRL-C shutdown.
-func handleSIGTERM(w io.Writer, rc io.ReadCloser) {
-	// prepare CTRL-C shutdown reaction
+// startSignalHandler owns one registration for this log run. Its stop function
+// unregisters and joins the goroutine before the caller releases its resources.
+func startSignalHandler(w io.Writer, rc io.ReadCloser, visRouter *vis.Router) func() {
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	ticker := time.NewTicker(50 * time.Millisecond)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handleSignals(w, rc, visRouter, sigs, stop)
+	}()
+	return func() {
+		signal.Stop(sigs)
+		close(stop)
+		<-done
+	}
+}
+
+// handleSignals preserves shutdown statistics and exit status. Normal EOF/error
+// cancels even the signal grace period; no ticker survives a completed log run.
+func handleSignals(w io.Writer, rc io.ReadCloser, visRouter *vis.Router, sigs <-chan os.Signal, stop <-chan struct{}) {
 	for {
 		select {
+		case <-stop:
+			return
 		case sig := <-sigs: // wait for a signal
-			time.Sleep(250 * time.Millisecond)
+			timer := time.NewTimer(250 * time.Millisecond)
+			select {
+			case <-stop:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
 			if Verbose {
 				fmt.Fprintln(w, "####################################", sig, "####################################")
 			} else {
@@ -88,8 +124,8 @@ func handleSIGTERM(w io.Writer, rc io.ReadCloser) {
 			emitter.PrintTagStatistics(w)
 			decoder.PrintTriceStatistics(w)
 			msg.FatalOnErr(rc.Close())
+			msg.OnErr(visRouter.Close())
 			os.Exit(0) // end
-		case <-ticker.C:
 		}
 	}
 }
@@ -97,10 +133,13 @@ func handleSIGTERM(w io.Writer, rc io.ReadCloser) {
 const DefaultTargetStamp0 = "time:            "
 
 type targetStampState struct {
-	prev16    uint16
-	prev32    uint32
-	hasPrev16 bool
-	hasPrev32 bool
+	prev16      uint16
+	prev32      uint32
+	hasPrev16   bool
+	hasPrev32   bool
+	programs    map[stampField]*printf.Program // One history per field, width, and translator source.
+	samples     map[stampField]*printf.Sample  // Snapshots belong only to the most recent decoded event.
+	diagnostics io.Writer                      // Runtime failures retain the application message.
 }
 
 func prepareTargetStampFormats() error {
@@ -144,6 +183,9 @@ func prepareTargetStampFormats() error {
 	if strings.HasPrefix(decoder.TargetStamp32Delta, "epoch") {
 		return fmt.Errorf(`invalid value '%s' for CLI switch -ts32delta. "epoch..." is only supported for -ts32 absolute timestamps`, decoder.TargetStamp32Delta)
 	}
+	if _, err := compileStampExpressions(); err != nil {
+		return err
+	}
 	autoTargetStamp0Delta()
 	return nil
 }
@@ -177,12 +219,11 @@ func autoTargetStamp0Delta() {
 	decoder.TargetStamp0Delta = strings.Repeat(" ", width)
 }
 
-func targetStampWidth(size int, format string) int {
-	return len(formatTargetStamp(size, format, 0))
-}
-
 func targetStampDisplayWidth(size int, format string) int {
 	s := formatTargetStamp(size, format, 0)
+	if text, active := expressionPlaceholder(size, format); active {
+		s = text
+	}
 	tag, rest, found := strings.Cut(s, ":")
 	if found && tag != "" && !containsUppercase(tag) {
 		return len(rest)
@@ -297,45 +338,6 @@ func formatTargetDelta(size int, format string, timestamp uint64, state *targetS
 	default:
 		return ""
 	}
-}
-
-func formatTargetDeltaValue(size int, timestampFormat string, timestamp uint64) string {
-	switch size {
-	case 4:
-		switch timestampFormat {
-		case "ms", "hh:mm:ss,ms":
-			ms := timestamp % 1000
-			sec := (timestamp - ms) / 1000 % 60
-			min := (timestamp - ms - 1000*sec) / 60000 % 60
-			hour := (timestamp - ms - 1000*sec - 60000*min) / 3600000
-			return fmt.Sprintf("%2d:%02d:%02d,%03d", hour, min, sec, ms)
-		case "us", "Âµs", "ssss,ms_Âµs":
-			us := timestamp % 1000
-			ms := (timestamp - us) / 1000 % 1000
-			sd := (timestamp - 1000*ms) / 1000000
-			return fmt.Sprintf("%4d,%03d_%03d", sd, ms, us)
-		default:
-			return fmt.Sprintf(timestampFormat, timestamp)
-		}
-	case 2:
-		switch timestampFormat {
-		case "ms", "s,ms":
-			ms := timestamp % 1000
-			sec := (timestamp - ms) / 1000
-			return fmt.Sprintf("      %2d,%03d", sec, ms)
-		case "us", "Âµs", "ms_Âµs":
-			us := timestamp % 1000
-			ms := (timestamp - us) / 1000 % 1000
-			return fmt.Sprintf("      %2d_%03d", ms, us)
-		default:
-			return fmt.Sprintf(timestampFormat, timestamp)
-		}
-	case 0:
-		if timestampFormat != "" {
-			return fmt.Sprint(timestampFormat)
-		}
-	}
-	return ""
 }
 
 func formatTargetStamp(size int, format string, timestamp uint64) string {
@@ -482,33 +484,92 @@ func splitSingleFormatDirective(format string) (prefix string, width int, leftAl
 	return "", 0, false, "", false
 }
 
-// decodeAndComposeLoop does not return.
-func decodeAndComposeLoop(w io.Writer, sw *emitter.TriceLineComposer, dec decoder.Decoder, lut id.TriceIDLookUp, li id.TriceIDLookUpLI) error {
-	b := make([]byte, decoder.DefaultSize) // intermediate trice string buffer
-	bufferReadStartTime := time.Now()
+// decodeAndComposeLoop runs the loop with a shared application and diagnostic writer.
+func decodeAndComposeLoop(w io.Writer, sw *emitter.TriceLineComposer, dec decoder.Decoder, lut id.TriceIDLookUp, li id.TriceIDLookUpLI, visRouter *vis.Router) error {
+	return decodeAndComposeLoopOutput(w, w, sw, dec, lut, li, visRouter)
+}
+
+// decodeAndComposeLoopOutput keeps human diagnostics off machine-readable sinks.
+// Tests can supply separate buffers without replacing process-global stderr.
+func decodeAndComposeLoopOutput(w, diagnostics io.Writer, sw *emitter.TriceLineComposer, dec decoder.Decoder, lut id.TriceIDLookUp, li id.TriceIDLookUpLI, visRouter *vis.Router, tableMutex ...*sync.RWMutex) error {
+	// Production passes the same lock as the decoder and watcher. Standalone
+	// presentation tests have immutable dictionaries and need no shared lock.
+	mutex := new(sync.RWMutex)
+	if len(tableMutex) != 0 {
+		mutex = tableMutex[0]
+	}
+	// Consume decoded bytes and borrowed spans before the next Read. The line
+	// composer copies text into strings; visualization consumes typed records
+	// synchronously.
+	b := make([]byte, decoder.DefaultSize)
 	sleepCounter := 0
 	if err := prepareTargetStampFormats(); err != nil {
 		return err
 	}
-	state := targetStampState{}
+	state, err := newStampState(diagnostics)
+	if err != nil {
+		return err
+	}
 	for {
-		n, err := dec.Read(b) // Code to measure, dec.Read can return n=0 in some cases and then wait.
+		n, err := dec.Read(b) // An empty read can still expose a valid ApplicationRecord.
 
 		if err != io.EOF && err != nil {
-			log.Fatal(err)
+			return err
+		}
+		// Record presence is independent of text length, stamp value, and filters.
+		// Observing here also covers empty and intermediate line-composition calls.
+		var record decoder.ApplicationRecord
+		var available bool
+		if provider, ok := dec.(decoder.RecordProvider); ok {
+			record, available = provider.ApplicationRecord()
+		}
+		state.observeStamp(record, available)
+		if decoder.LogFormat != "text" {
+			if n > 0 {
+				separateDecoderDiagnostics(diagnostics, dec, b[:n])
+			}
+			if provider, ok := dec.(decoder.RecordProvider); ok {
+				if record, available := provider.ApplicationRecord(); available {
+					if !emitter.ApplicationEventAllowed(record.Tag) {
+						continue
+					}
+					if visRouter != nil {
+						if numeric, ok := dec.(decoder.VisRecordProvider); ok {
+							if value, available := numeric.VisRecord(); available && visRouter.Process(value, false) {
+								continue
+							}
+						}
+					}
+					// Protect LI lookups during encoding; encoded owns its bytes
+					// and can be written after releasing the dictionary lock.
+					mutex.RLock()
+					encoded, err := renderStructuredRecord(record, li, time.Now(), &state)
+					mutex.RUnlock()
+					if err != nil {
+						return err
+					}
+					written, err := w.Write(encoded)
+					if err != nil {
+						return err
+					}
+					if written != len(encoded) {
+						return io.ErrShortWrite
+					}
+					continue
+				}
+			}
+			if n > 0 {
+				continue
+			}
 		}
 
 		if n == 0 {
-			if (receiver.Port == "FILEBUFFER" ||
-				receiver.Port == "TCP4BUFFER" ||
-				receiver.Port == "HEX" ||
-				receiver.Port == "DUMP" ||
-				receiver.Port == "DEC" ||
-				receiver.Port == "BUFFER") /*&& err == io.EOF*/ && time.Since(bufferReadStartTime) > 100*time.Millisecond { // do not wait if a predefined buffer
+			if receiver.IsFiniteInput(receiver.Port) && err == io.EOF {
 				if len(sw.Line) > 0 {
-					_, _ = sw.Write([]byte(`\n`)) // add newline as line end to display any started line
+					if _, writeErr := sw.Write([]byte(`\n`)); writeErr != nil {
+						return writeErr
+					}
 				}
-				msg.OnErr(err)
 				return io.EOF
 			}
 
@@ -520,20 +581,42 @@ func decodeAndComposeLoop(w io.Writer, sw *emitter.TriceLineComposer, dec decode
 			continue // read again
 		}
 
-		// b contains here a single trice message with printed values or a single error message.
+		// b contains decoded application text, tool diagnostics, or both.
 		start := time.Now()
+		application, tagCandidate, classifiedEvent := separateDecoderDiagnostics(diagnostics, dec, b[:n])
+		if classifiedEvent {
+			if !emitter.ApplicationEventAllowed(tagCandidate) {
+				continue
+			}
+		} else if !emitter.UnclassifiedFragmentAllowed(application) {
+			continue
+		}
+		n = len(application)
 
-		// Filtering is done here to suppress the loc, timestamp and id display as well for the filtered items.
-		n = emitter.BanOrPickFilter(b[:n])
+		dropNormalOutput := false
+		if n > 0 && visRouter != nil {
+			// Typed visualization data is an optional decoder capability. Keeping
+			// it separate avoids changing the common Decoder interface or parsing
+			// already formatted log text.
+			if provider, ok := dec.(decoder.VisRecordProvider); ok {
+				if record, available := provider.VisRecord(); available {
+					dropNormalOutput = visRouter.Process(record, len(sw.Line) != 0)
+				}
+			}
+		}
 
-		if n > 0 { // s.th. to write out
+		if n > 0 && !dropNormalOutput { // s.th. to write out
 			var logLineStart bool // logLineStart is a helper flag for log line start detection
 			if len(sw.Line) == 0 {
 				logLineStart = true
 			}
 
 			if logLineStart && id.LIFnJSON != "off" && id.LIFnJSON != "none" {
+				// Render the shared LI entry while locked. Only the resulting
+				// string is used after unlock, never the map entry itself.
+				mutex.RLock()
 				s := locationInformation(decoder.LastTriceID, li)
+				mutex.RUnlock()
 				if decoder.BlankMetadata {
 					s = blankMetadataField(s)
 				}
@@ -543,7 +626,7 @@ func decodeAndComposeLoop(w io.Writer, sw *emitter.TriceLineComposer, dec decode
 
 			var s string
 			if logLineStart {
-				s = renderTargetStamp(decoder.TargetTimestampSize, decoder.TargetTimestamp)
+				s = state.absoluteStamp(decoder.TargetTimestampSize, decoder.TargetTimestamp)
 				if decoder.BlankMetadata {
 					s = blankTaggedMetadataValue(s)
 				}
@@ -553,7 +636,7 @@ func decodeAndComposeLoop(w io.Writer, sw *emitter.TriceLineComposer, dec decode
 					_, err = sw.Write([]byte("default: "))
 					msg.OnErr(err)
 				}
-				s = renderTargetDelta(decoder.TargetTimestampSize, decoder.TargetTimestamp, &state)
+				s = state.deltaStamp(decoder.TargetTimestampSize, decoder.TargetTimestamp)
 				if decoder.BlankMetadata {
 					s = blankTaggedMetadataValue(s)
 				}
@@ -575,8 +658,20 @@ func decodeAndComposeLoop(w io.Writer, sw *emitter.TriceLineComposer, dec decode
 				_, err = sw.Write([]byte("default: ")) // add space as separator
 				msg.OnErr(err)
 			}
-			_, err := sw.Write(b[:n])
-			msg.OnErr(err)
+			if classifiedEvent {
+				if available && record.Alias {
+					_, err := sw.WriteEvent(string(application[:n]), record.Tag, record.StaticPrefix)
+					msg.OnErr(err)
+				} else if _, err := emitter.FindTagName(tagCandidate); err != nil {
+					writeUntaggedApplication(sw, application[:n])
+				} else {
+					_, err := sw.Write(application[:n])
+					msg.OnErr(err)
+				}
+			} else {
+				_, err := sw.Write(application[:n])
+				msg.OnErr(err)
+			}
 		}
 
 		duration := time.Since(start).Milliseconds()
@@ -584,6 +679,94 @@ func decodeAndComposeLoop(w io.Writer, sw *emitter.TriceLineComposer, dec decode
 			fmt.Fprintln(w, "TriceLineComposer.Write duration =", duration, "ms.")
 		}
 	}
+}
+
+// writeUntaggedApplication keeps user text intact while preventing the line
+// presenter from interpreting a colon in an untagged event as a format tag.
+// Splitting before every colon also protects text after embedded newlines;
+// an optional color override is applied separately to each fragment.
+func writeUntaggedApplication(sw *emitter.TriceLineComposer, application []byte) {
+	// Only an explicit color override needs a presenter tag; plain untagged
+	// fragments remain prefix-free and cannot gain an ANSI reset by accident.
+	styled := (emitter.ColorPalette == "default" || emitter.ColorPalette == "color") && emitter.UntaggedColorOverridden()
+	for len(application) > 0 {
+		colon := bytes.IndexByte(application, ':')
+		if colon < 0 {
+			writeUntaggedFragment(sw, application, styled)
+			return
+		}
+		if colon > 0 {
+			writeUntaggedFragment(sw, application[:colon], styled)
+		}
+		writeUntaggedFragment(sw, application[colon:colon+1], styled)
+		application = application[colon+1:]
+	}
+}
+
+// writeUntaggedFragment routes an explicit color through the existing tag
+// palette. The presenter removes the temporary lowercase tag before output;
+// palettes that expose literal tags always receive the untouched fragment.
+func writeUntaggedFragment(sw *emitter.TriceLineComposer, fragment []byte, styled bool) {
+	if styled {
+		fragment = append([]byte("untagged:"), fragment...)
+	}
+	_, err := sw.Write(fragment)
+	msg.OnErr(err)
+}
+
+// separateDecoderDiagnostics writes typed tool diagnostics to the local command
+// output and returns the single application range and its format tag candidate,
+// if present. classifiedEvent is false for byte-oriented decoders without event
+// boundaries. Diagnostics skip application filters, metadata, visualization, and
+// the line transformer. The application slice aliases decoded; consume it before
+// the next Read reuses the buffer.
+func separateDecoderDiagnostics(w io.Writer, dec decoder.Decoder, decoded []byte) (application []byte, tag string, classifiedEvent bool) {
+	classifier, ok := dec.(decoder.OutputClassifier)
+	if !ok {
+		return decoded, "", false
+	}
+	spans := classifier.DecodedOutputSpans()
+	applicationIndex := -1
+	expectedStart := 0
+	valid := len(decoded) == 0 || len(spans) > 0
+	for i, span := range spans {
+		if span.Start != expectedStart || span.Start < 0 || span.End <= span.Start || span.End > len(decoded) {
+			valid = false
+			break
+		}
+		expectedStart = span.End
+		switch span.Kind {
+		case decoder.OutputApplication:
+			if applicationIndex != -1 {
+				valid = false
+			}
+			applicationIndex = i
+		case decoder.OutputDiagnostic:
+		default:
+			valid = false
+		}
+	}
+	if expectedStart != len(decoded) {
+		valid = false
+	}
+	if !valid {
+		// A malformed classifier result must never route uncertain tool text
+		// through application filters or machine-oriented consumers.
+		_, err := w.Write(decoded)
+		msg.OnErr(err)
+		return nil, "", false
+	}
+	for _, span := range spans {
+		if span.Kind == decoder.OutputDiagnostic {
+			_, err := w.Write(decoded[span.Start:span.End])
+			msg.OnErr(err)
+		}
+	}
+	if applicationIndex == -1 {
+		return nil, "", false
+	}
+	span := spans[applicationIndex]
+	return decoded[span.Start:span.End], span.Tag, true
 }
 
 // blankMetadataField preserves the occupied metadata width while hiding its value.
@@ -663,7 +846,7 @@ func correctWrappedTimestamp(ts32 uint32) time.Time {
 func locationInformation(tid id.TriceID, li id.TriceIDLookUpLI) string {
 	if li != nil && decoder.LocationInformationFormatString != "off" && decoder.LocationInformationFormatString != "none" {
 		if li, ok := li[tid]; ok {
-			return fmt.Sprintf(decoder.LocationInformationFormatString, filepath.Base(li.File), li.Line)
+			return fmt.Sprintf(decoder.LocationInformationFormatString, id.LocationFile(li), li.Line)
 		} else {
 			return fmt.Sprintf(decoder.LocationInformationFormatString, "", 0)
 		}

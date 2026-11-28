@@ -7,7 +7,7 @@
 # Key principles in this setup:
 #   1) Do NOT use regex look-ahead / look-behind (not supported by Lychee).
 #   2) Exclude unwanted directories/files via `exclude_path` (regex).
-#   3) Check only HTTP(S) links by scheme to avoid failing on local file artifacts.
+#   3) Check HTTP(S) and local file links, including their fragment destinations.
 #   4) Accept HTTP 403 (some sites block automated link checkers).
 ############################
 
@@ -33,7 +33,7 @@ format = "detailed"
 
 # Limit total parallel link checks. Lychee v0.22 does not support per-host
 # concurrency limits, so this is the portable way to reduce burstiness.
-max_concurrency = 16
+max_concurrency = 4
 
 # Per-request timeout in seconds.
 # Consider increasing if you see frequent timeouts on vendor sites.
@@ -46,7 +46,9 @@ max_redirects = 5
 max_retries = 4
 retry_wait_time = 3
 
-# Check web links AND local file links (including anchors in local Markdown/HTML).
+# Check web links AND local file links. Both entry points pass
+# --include-fragments to also verify anchors; that CLI flag works across the
+# supported Lychee versions, whose TOML fragment settings use different types.
 scheme = ["http", "https", "file"]
 
 # Do not enforce HTTPS globally (some sites still legitimately use HTTP).
@@ -77,6 +79,9 @@ accept = [
 # Exclude URLs from checking (regex-based).
 # Use this only if you have known flaky domains or intentionally unreachable links.
 exclude = [
+  # Links to working drafts are intentionally outside maintained-documentation checks.
+  "^file:///.*[/\\\\]docs[/\\\\]_scratchPad([/\\\\]|$)",
+
   # Local development links in documentation
   "^https?://localhost(:[0-9]+)?",
   "^https://www\\.st\\.com/.*",
@@ -96,7 +101,10 @@ exclude = [
   # The README intentionally points to the latest release PDF asset. That file
   # only exists after the next release is published, so PR-time link checks
   # cannot validate it remotely yet.
-  "^https://github\\.com/rokath/trice/releases/latest/download/TriceUserManual\\.pdf$",
+  "^https://github\\.com/rokath/trice/releases/latest/download/TriceReferenceManual\\.pdf$",
+  # New eBook assets do not exist until publication. Snapshot CI generates them;
+  # release-audit checks their actual tagged downloads after publication.
+  "^https://github\\.com/rokath/trice/releases/latest/download/Trice(User|Reference)Manual\\.epub$",
 
   # SourceForge project pages intermittently return Cloudflare HTTP 522 to
   # automated checks while remaining useful human-facing references.
@@ -122,6 +130,9 @@ exclude = [
   "^https://libopencm3\\.org/.*",
   "^https://libusb\\.info/.*",
 
+  # SEGGER's knowledge base intermittently returns HTTP 504 to automated checks.
+  "^https://kb\\.segger\\.com/J-Link_RTT_TELNET_Channel(#.*)?$",
+
   # htmlpreview.github.io is convenient for rendering checked-in HTML exports,
   # but it intermittently answers CI checks with HTTP 503.
   "^https://htmlpreview\\.github\\.io/.*",
@@ -133,7 +144,18 @@ exclude = [
   # Coveralls intermittently answers with HTTP 503 for the project landing page
   # and badge although both links are intentionally used in README.md.
   "^https://coveralls\\.io/github/rokath/trice\\?branch=main$",
-  "^https://coveralls\\.io/repos/github/rokath/trice/badge\\.svg\\?branch=main$"
+  "^https://coveralls\\.io/repos/github/rokath/trice/badge\\.svg\\?branch=main$",
+
+  # Go Report Card is useful as a human-facing README badge/report, but it
+  # intermittently times out for automated link checks although the URLs are
+  # valid in normal browser use.
+  "^https://goreportcard\\.com/report/github\\.com/rokath/trice$",
+  "^https://goreportcard\\.com/badge/github\\.com/rokath/trice$",
+
+  # These GNU manual pages are valid for humans but repeatedly time out when
+  # checked automatically. Keep the exclusions limited to the affected pages.
+  "^https://sourceware\\.org/binutils/docs/(ld/(Assignments|Source-Code-Reference)|binutils/objcopy)\\.html$",
+  "^https://gcc\\.gnu\\.org/onlinedocs/cpp/Common-Predefined-Macros\\.html$"
 ]
 
 
@@ -147,6 +169,9 @@ exclude = [
 #   - "(^|[\\/])" matches either the start of the path or a directory separator
 #   - "([\\/]|$)" ensures we match a directory boundary (or end of path)
 exclude_path = [
+  # Working drafts are not part of the maintained documentation link check.
+  "(^|[\\\\/])docs[\\\\/]_scratchPad([\\\\/]|$)",
+
   # Unreviewed working copy of the user manual. It duplicates the checked
   # links from the reviewed manual and adds noise to CI without protecting
   # shipped documentation.

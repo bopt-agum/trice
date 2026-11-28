@@ -25,19 +25,21 @@ jobs:
     steps:
       # Checks out a copy of your repository on the ubuntu-latest machine
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Run Super-Linter
-        uses: super-linter/super-linter@v8.6.0
+        uses: super-linter/super-linter@v9.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEFAULT_BRANCH: main
           # LOG_LEVEL: DEBUG
           LINTER_RULES_PATH: .
           MARKDOWN_CONFIG_FILE: .markdownlint.yaml
+          # Notes and historical fixtures are not maintained source inputs.
+          FILTER_REGEX_EXCLUDE: '(^|/)docs/_scratchPad/'
 
           # ───────────────────────────────────────────────────────────────
           # GLOBAL SETTINGS

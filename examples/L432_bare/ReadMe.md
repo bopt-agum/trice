@@ -1,1 +1,1 @@
-# [./docs/TriceUserManual.md#L432_bare](../../docs/TriceUserManual.md#l432_bare)
+- [L432 bare FreeRTOS project: setup](../../docs/rm/examples.md#l432_bare)

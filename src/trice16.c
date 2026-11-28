@@ -5,13 +5,13 @@
 //! \file trice16.c
 //! \brief trice 16 implementation.
 
-
 #include "trice.h"
 
 // lint -e529  Warning 529: Symbol '_SEGGER_RTT__LockState' not subsequently referenced
 // lint -e701  Info 701: Shift left of signed quantity (int)
 
-#if TRICE_16_BIT_SUPPORT == 1 && TRICE_OFF == 0
+// Ordinary log functions are absent when their public macros are disabled.
+#if TRICE_16_BIT_SUPPORT == 1 && TRICE_OFF == 0 && TRICE_CLEAN == 0
 
 // no-stamp 16-bit values functions
 #ifndef ENABLE_trice16fn_0
@@ -565,4 +565,4 @@ void TRice16fn_12(uint16_t tid, uint16_t v0, uint16_t v1, uint16_t v2, uint16_t 
 }
 #endif
 
-#endif // #if TRICE_16_BIT_SUPPORT == 1 && TRICE_OFF == 0
+#endif // #if TRICE_16_BIT_SUPPORT == 1 && TRICE_OFF == 0 && TRICE_CLEAN == 0

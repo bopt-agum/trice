@@ -36,9 +36,15 @@ interpretation is:
 Project-level documentation:
 
 - Repository: [github.com/rokath/trice](https://github.com/rokath/trice)
-- Main README: [github.com/rokath/trice/blob/main/README.md](https://github.com/rokath/trice/blob/main/README.md)
-- User Manual: [github.com/rokath/trice/blob/main/docs/TriceUserManual.md](https://github.com/rokath/trice/blob/main/docs/TriceUserManual.md)
-  - Generated release asset: `TriceUserManual.pdf`
+- A full repository checkout includes `README.md`, the guide in `docs/TriceGuide.md`,
+  the User Manual in `docs/TriceUserManual.md`, and the Reference Manual chapters
+  under `docs/rm/`.
+- The target-source archive contains the library and its licenses. It does not
+  include the host tools or repository documentation. Download the matching
+  host-tool archive and manuals from the same GitHub release.
+- `TriceUserManual.pdf` provides the guided introduction; `TriceReferenceManual.pdf`
+  contains the detailed reference. Keep these files with the matching source and
+  host-tool version.
 
 ## Configuration Model
 
@@ -57,9 +63,6 @@ Minimal example:
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-//! TRICE_CLEAN, if found inside triceConfig.h, is modified by the Trice tool to silent editor warnings in the cleaned state.
-#define TRICE_CLEAN 1 // Do not define this at another place. But you can delete this here.
 
 #include <stdint.h>
 #define TRICE_DEFERRED_UARTA 1 // 1: use TRICE_UARTA for deferred output
@@ -85,6 +88,16 @@ Important:
 ## Notes
 
 - `SEGGER_RTT.*` is included here because RTT is a common direct-output path for Trice.
+  The unmodified vendor files `SEGGER_RTT.c`, `SEGGER_RTT.h`, and
+  `SEGGER_RTT_ConfDefaults.h` come from
+  [SEGGERMicro/RTT commit 4d8feab3150f86f37a9d323ddc88d6cdf5673072](https://github.com/SEGGERMicro/RTT/tree/4d8feab3150f86f37a9d323ddc88d6cdf5673072)
+  (2026-06-03). Their [SEGGER license](./SEGGER_RTT_LICENSE.md) must accompany
+  source redistributions, including target-source release archives.
+  This source snapshot is independent of the installed J-Link host-tool version.
+  Keep project and generated include directories first, then `src`, then
+  `src/default_conf` last. The small fallback configuration selects Trice's
+  channel counts and C implementation; SEGGER's defaults supply the remaining
+  settings. A project's `SEGGER_RTT_Conf.h` takes precedence.
 - `xtea.*` is optional and only relevant when encrypted Trice transport is enabled.
 - `cobs*` and `tcobs*` are framing helpers and may or may not be used by a product.
 

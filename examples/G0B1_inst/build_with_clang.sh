@@ -1,30 +1,22 @@
 #!/usr/bin/env bash
 #
-# Simple and CI-safe clang build script.
-#
-# Main idea:
-# - Always run relative to the script location (NOT the caller's working directory).
-# - Use strict error handling, so CI fails immediately and clearly.
-# - Run `trice clean` automatically after a successful `trice insert`, even if
-#   the build fails or the user aborts the script with Ctrl-C.
-#
-# Cleanup / Ctrl-C behavior:
-# - This script modifies source files indirectly by calling:
-#
-#       trice_insertIDs_in_examples_and_test_folder.sh
-#
-# - After that point, the repository should be cleaned again by calling:
-#
-#       trice_cleanIDs_in_examples_and_test_folder.sh
-#
-# - The cleanup is intentionally handled in this outer script, because this is
-#   the level that knows the complete sequence:
-#
-#       optional pre-clean -> insert -> clang build -> final clean
-#
-# - The cleanup function is used for both normal success and abnormal exits.
+# Usage: ./build_with_clang.sh [0|98]. Build with Clang; do not flash the board.
+# Requires Bash, make, Clang, Trice and Arm GNU libraries in PATH.
+# A standalone run prepares Bind headers; managed tests may use Insert/Clean.
+# Repository tests may already own that preparation. Cleanup preserves failures
+# and also runs on Ctrl-C; the helper functions implement these safeguards.
 
 set -euo pipefail
+
+# Match the GCC CLI before Bind, tool setup or compiler execution.
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=../_010_build_cli.sh
+source "$(dirname -- "${BASH_SOURCE[0]}")/../_010_build_cli.sh"
+parse_example_build_cli "$0" '0 or 98' g0b1-clock-benchmark "$@"
+if [ "$check_only" -eq 1 ]; then
+  check_example_build_tools clang
+  exit 0
+fi
 
 # ------------------------------------------------------------------------------
 # 1) Resolve stable directories
@@ -87,8 +79,8 @@ cleanup() {
   if [ "${ids_inserted}" -eq 1 ]; then
     echo "cleanup: running trice clean"
 
-    if ! bash "${ROOT}/trice_cleanIDs_in_examples_and_test_folder.sh"; then
-      clean_status=$?
+    bash "${ROOT}/scripts/_240_legacy_clean_ids.sh" || clean_status=$?
+    if [ "${clean_status}" -ne 0 ]; then
       echo "warning: cleanup: trice clean failed with exit code ${clean_status}" >&2
 
       # If the script was otherwise successful, a cleanup failure should make
@@ -124,39 +116,40 @@ trap 'cleanup 143' TERM
 # 3) Run TRICE scripts
 # ------------------------------------------------------------------------------
 
-# Always start from a cleaned state.
-#
-# This pre-clean also helps editors show the Trice IDs cleaned state before the
-# build starts.
-#
-# This pre-clean is intentionally not guarded by ids_inserted. If it fails, the
-# script should fail immediately because the starting state is not trustworthy.
-cd "${ROOT}"
-bash "${ROOT}/trice_cleanIDs_in_examples_and_test_folder.sh"
-
-# Insert IDs before the build.
-#
-# Trice is called here and not within make, to guarantee it is finished before
-# any make job starts.
-#
-# After this command succeeds, cleanup must run trice clean on every exit path.
-bash "${ROOT}/trice_insertIDs_in_examples_and_test_folder.sh"
-ids_inserted=1
+# Match the GCC entry point: standalone builds refresh Bind headers, while an
+# outer Insert/Bind workflow retains ownership of its prepared source state.
+# shellcheck source=../_020_prepare_trice_bind.sh
+source "${ROOT}/examples/_020_prepare_trice_bind.sh"
+prepare_trice_bind_build "${ROOT}"
+if [ "${TRICE_ID_WORKFLOW_OWNER:-0}" = "1" ]; then
+  echo "Trice ID workflow owned by outer wrapper: ${TRICE_ID_WORKFLOW:-unknown}"
+else
+  cd "${ROOT}"
+  bash "${ROOT}/scripts/_240_legacy_clean_ids.sh"
+  bash "${ROOT}/scripts/_230_legacy_insert_ids.sh"
+  ids_inserted=1
+fi
 
 # ------------------------------------------------------------------------------
 # 4) Load build environment and build
 # ------------------------------------------------------------------------------
 
 # shellcheck disable=SC1091
-source "${ROOT}/scripts/_setup_build_environment.sh"
+source "${ROOT}/scripts/_150_setup_build_environment.sh"
 
-# Provide a default if _setup_build_environment.sh does not set MAKE_JOBS.
+# Provide a default if _150_setup_build_environment.sh does not set MAKE_JOBS.
 : "${MAKE_JOBS:=-j2}"
 
 # Ensure we build from the example directory, where the Makefile is expected.
 cd "${SCRIPT_DIR}"
 
-make ${MAKE_JOBS} clang
+# Command-line defines passed through TRICE_FLAGS change the preprocessor result.
+# Make does not automatically know that all affected objects must be rebuilt
+# when only TRICE_FLAGS changes. Avoid linking stale objects from a previous
+# matrix entry.
+make clean
+
+make ${MAKE_JOBS} TRICE_FLAGS="${flags}" clang
 
 # ------------------------------------------------------------------------------
 # 5) Post-build cleanup
@@ -165,5 +158,5 @@ make ${MAKE_JOBS} clang
 # Use the same cleanup path as the traps. This avoids duplicate clean logic and
 # keeps normal success, build failure and Ctrl-C behavior consistent.
 #
-# This also leaves the repository in the Trice IDs cleaned state.
+# Standalone sources stay bound; an outer wrapper restores its own initial state.
 cleanup 0
